@@ -59,8 +59,8 @@ function buildAssetsHtml(): { count: number; totalBytes: number } {
     }
   }
 
-  // Also include icon.svg & apple-touch-icon.png if referenced
-  for (const iconFile of ['icon.svg', 'apple-touch-icon.png']) {
+  // Also include icon & PWA PNGs if referenced
+  for (const iconFile of ['icon.svg', 'apple-touch-icon.png', 'favicon.ico', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png']) {
     const full = path.join(PUBLIC_DIR, iconFile);
     if (fs.existsSync(full)) {
       const mime = getMimeType(full);
@@ -93,8 +93,8 @@ function buildIndexHtml(): { totalBytes: number } {
   html = html.replace(/<script[^>]*id=["']vite-plugin-pwa:register-sw["'][^>]*><\/script>\s*/gi, '');
   html = html.replace(/<script[^>]*src=["']\/registerSW\.js["'][^>]*><\/script>\s*/gi, '');
 
-  // Replace /apple-touch-icon.png and /icon.svg links with inline base64 data URIs
-  for (const iconFile of ['apple-touch-icon.png', 'icon.svg']) {
+  // Replace /apple-touch-icon.png, /icon.svg, /favicon.ico, and /pwa-*.png links with inline base64 data URIs
+  for (const iconFile of ['apple-touch-icon.png', 'icon.svg', 'favicon.ico', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png']) {
     const full = path.join(PUBLIC_DIR, iconFile);
     if (fs.existsSync(full)) {
       const mime = getMimeType(full);

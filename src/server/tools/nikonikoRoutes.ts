@@ -166,14 +166,19 @@ async function getLiveNicoStream(id: string, quality = '720', forceRefresh = fal
 
     const videos = media.contents.videos.filter((v: any) => v.isAvailable);
     const targetH = parseInt(qKey, 10) || 720;
-    const getH = (vidId: string) => {
-      const hm = String(vidId || '').match(/(\d+)p/);
+    const getH = (v: any) => {
+      const explicitH = Number(v?.height || v?.metadata?.resolution?.height || 0);
+      if (explicitH > 0) return explicitH;
+      const hm = String(v?.id || '').match(/(\d+)p/);
       return hm ? parseInt(hm[1], 10) : 360;
     };
     const sorted = [...(videos.length ? videos : media.contents.videos)].sort(
-      (a: any, b: any) => getH(b.id) - getH(a.id)
+      (a: any, b: any) =>
+        getH(b) - getH(a) ||
+        (Number(b?.qualityLevel) || 0) - (Number(a?.qualityLevel) || 0) ||
+        (Number(b?.bitRate) || 0) - (Number(a?.bitRate) || 0)
     );
-    const vChoice = sorted.find((v: any) => getH(v.id) <= targetH) || sorted[sorted.length - 1];
+    const vChoice = sorted.find((v: any) => getH(v) <= targetH) || sorted[sorted.length - 1];
     const aChoice = media.contents.audios?.find((a: any) => a.isAvailable) || media.contents.audios?.[0];
 
     const postRes = await fetch(
@@ -455,7 +460,7 @@ export function registerNikonikoRoutes(app: Express) {
         .join('\n');
 
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-store');
       return res.send(text);
     } catch (err: any) {
       return res.status(502).send(err?.message || 'HLS playlist error');

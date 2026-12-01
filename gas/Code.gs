@@ -152,6 +152,7 @@ function defaultState() {
     notifications: [],
     trackOffsets: {},
     sharedPlaylists: {},
+    collabPlaylists: {},
     trackComments: {},
     directMessages: [],
     listeningRooms: defaultListeningRooms(),
@@ -161,6 +162,10 @@ function defaultState() {
     follows: {},
     activityFeed: [],
     bannedUsers: [],
+    customNgWords: [],
+    siteSettings: defaultSiteSettings(),
+    sharedOfflineMeta: [],
+    sharedOfflineDeletedIds: [],
     analytics: defaultAnalytics()
   };
 }
@@ -184,6 +189,7 @@ function loadState() {
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
       trackOffsets: parsed.trackOffsets || {},
       sharedPlaylists: parsed.sharedPlaylists || {},
+      collabPlaylists: parsed.collabPlaylists || {},
       trackComments: parsed.trackComments || {},
       directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
       listeningRooms: parsed.listeningRooms && Object.keys(parsed.listeningRooms).length > 0 ? parsed.listeningRooms : def.listeningRooms,
@@ -193,6 +199,10 @@ function loadState() {
       follows: parsed.follows || {},
       activityFeed: Array.isArray(parsed.activityFeed) ? parsed.activityFeed : [],
       bannedUsers: Array.isArray(parsed.bannedUsers) ? parsed.bannedUsers : [],
+      customNgWords: Array.isArray(parsed.customNgWords) ? parsed.customNgWords : [],
+      siteSettings: parsed.siteSettings ? Object.assign(defaultSiteSettings(), parsed.siteSettings) : defaultSiteSettings(),
+      sharedOfflineMeta: Array.isArray(parsed.sharedOfflineMeta) ? parsed.sharedOfflineMeta : [],
+      sharedOfflineDeletedIds: Array.isArray(parsed.sharedOfflineDeletedIds) ? parsed.sharedOfflineDeletedIds : [],
       analytics: parsed.analytics ? Object.assign(defaultAnalytics(), parsed.analytics) : defaultAnalytics()
     };
   } catch (e) {
@@ -458,8 +468,10 @@ function cleanTrackTitle(rawTitle) {
 function sanitizeText(text) {
   var flagged = false;
   var result = String(text || '');
-  DEFAULT_NG_WORDS.forEach(function(w) {
-    if (result.indexOf(w) !== -1) {
+  var customWords = [];
+  try { customWords = loadState().customNgWords || []; } catch (e) {}
+  DEFAULT_NG_WORDS.concat(customWords).forEach(function(w) {
+    if (w && result.indexOf(w) !== -1) {
       flagged = true;
       result = result.split(w).join(new Array(w.length + 1).join('*'));
     }
@@ -998,7 +1010,10 @@ function gasSocketPoll(clientId, sinceSeq, metaJson) {
     if (t.all ||
         (t.roomId && t.roomId === meta.roomId) ||
         (t.videoId && t.videoId === meta.videoId) ||
-        (t.username && meta.username && t.username.toLowerCase() === meta.username.toLowerCase())) {
+        (t.username && meta.username && t.username.toLowerCase() === meta.username.toLowerCase()) ||
+        (t.deviceId && meta.deviceId && t.deviceId === meta.deviceId) ||
+        (t.pairingCode && meta.pairingCode && String(t.pairingCode).toUpperCase() === String(meta.pairingCode).toUpperCase()) ||
+        (t.collabCode && meta.collabCode && String(t.collabCode).toUpperCase() === String(meta.collabCode).toUpperCase())) {
       events.push(item.event);
     }
   });
@@ -1012,7 +1027,13 @@ function gasSocketSend(clientId, payloadJson) {
   var events = [];
   var seq = 0;
 
-  if (payload.type === 'party:join' && payload.roomId) {
+  if (payload.type === 'connect:bind' && (payload.deviceId || payload.pairingCode)) {
+    var visDev = getVisibleConnectDevicesGas(payload.username, payload.pairingCode);
+    events.push({ type: 'connect:devices_update', pairingCode: payload.pairingCode, username: payload.username, devices: visDev });
+  } else if (payload.type === 'collab:subscribe' && payload.code) {
+    var colRoom = (state.collabPlaylists || {})[String(payload.code).toUpperCase()];
+    if (colRoom) events.push({ type: 'collab:updated', code: colRoom.code, playlist: colRoom });
+  } else if (payload.type === 'party:join' && payload.roomId) {
     var room = state.listeningRooms[payload.roomId];
     if (room && payload.username) {
       var exists = room.participants.some(function(p) { return p.username === payload.username; });
@@ -1045,14 +1066,14 @@ function gasSocketSend(clientId, payloadJson) {
       if (payload.trackChanged && payload.currentTrack) {
         rSync.chatMessages.push({
           id: 'tc_' + Date.now(),
-          username: rSync.hostUsername,
+          username: payload.username || rSync.hostUsername,
           text: '🎵 再生曲変更: ' + payload.currentTrack.title + ' - ' + payload.currentTrack.artist,
           timestamp: new Date().toISOString(),
           type: 'track_change'
         });
       }
       saveState(state);
-      var evSync = { type: 'party:playback_sync', currentTrack: rSync.currentTrack, isPlaying: rSync.isPlaying, positionSec: rSync.positionSec, updatedAt: rSync.updatedAt };
+      var evSync = { type: 'party:playback_sync', currentTrack: rSync.currentTrack, isPlaying: rSync.isPlaying, positionSec: rSync.positionSec, updatedAt: rSync.updatedAt, sender: payload.username };
       seq = pushSocketEvent({ roomId: payload.roomId }, evSync);
       events.push(evSync);
     }
@@ -1067,6 +1088,42 @@ function gasSocketSend(clientId, payloadJson) {
       var evChat = { type: 'party:new_chat', roomId: payload.roomId, message: msg };
       seq = pushSocketEvent({ roomId: payload.roomId }, evChat);
       events.push(evChat);
+    }
+  } else if (payload.type === 'party:queue_add' && payload.roomId && payload.track) {
+    var rQa = state.listeningRooms[payload.roomId];
+    if (rQa) {
+      if (!Array.isArray(rQa.queue)) rQa.queue = [];
+      var addedBy = payload.username || 'ゲスト';
+      if (!rQa.queue.some(function(t) { return t.id === payload.track.id; })) {
+        rQa.queue.push(Object.assign({}, payload.track, { addedBy: addedBy }));
+        rQa.chatMessages.push({ id: 'qa_' + Date.now(), username: addedBy, text: '➕ Jamキューに追加: ' + payload.track.title + ' - ' + payload.track.artist, timestamp: new Date().toISOString(), type: 'system' });
+        saveState(state);
+      }
+      var evQa = { type: 'party:room_state', room: rQa };
+      seq = pushSocketEvent({ roomId: payload.roomId }, evQa);
+      events.push(evQa);
+    }
+  } else if (payload.type === 'party:queue_remove' && payload.roomId && payload.trackId) {
+    var rQr = state.listeningRooms[payload.roomId];
+    if (rQr && Array.isArray(rQr.queue)) {
+      rQr.queue = rQr.queue.filter(function(t) { return t.id !== payload.trackId; });
+      saveState(state);
+      var evQr = { type: 'party:room_state', room: rQr };
+      seq = pushSocketEvent({ roomId: payload.roomId }, evQr);
+      events.push(evQr);
+    }
+  } else if (payload.type === 'party:queue_play' && payload.roomId && payload.track) {
+    var rQp = state.listeningRooms[payload.roomId];
+    if (rQp) {
+      rQp.currentTrack = payload.track;
+      rQp.isPlaying = true;
+      rQp.positionSec = 0;
+      rQp.updatedAt = Date.now();
+      if (Array.isArray(rQp.queue)) rQp.queue = rQp.queue.filter(function(t) { return t.id !== payload.track.id; });
+      saveState(state);
+      var evQp = { type: 'party:room_state', room: rQp };
+      seq = pushSocketEvent({ roomId: payload.roomId }, evQp);
+      events.push(evQp);
     }
   } else if (payload.type === 'party:leave' && payload.roomId) {
     var rLeave = state.listeningRooms[payload.roomId];
@@ -1121,19 +1178,31 @@ function jsonResponse(data, status) {
   return { status: status || 200, headers: { 'Content-Type': 'application/json' }, data: data };
 }
 
-function apiDispatch(method, rawUrl, bodyStr) {
+function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
   var parts = String(rawUrl || '').split('?');
   var path = parts[0];
   var query = parseQueryString(parts[1] || '');
   var body = {};
-  if (bodyStr) {
+  var reqHeaders = {};
+  if (reqHeadersJson) {
+    try { reqHeaders = JSON.parse(reqHeadersJson); } catch (e) {}
+  }
+  if (bodyStr && String(bodyStr).indexOf('__GAS_B64__:') !== 0) {
     try { body = JSON.parse(bodyStr); } catch (e) {}
   }
 
   try {
+    // Delegate modular feature routes
+    var modRes =
+      dispatchMusicProRoute(method, path, query, body, bodyStr, reqHeaders) ||
+      dispatchSocialConnectRoute(method, path, query, body, reqHeaders) ||
+      dispatchMediaRoute(method, path, query, body, bodyStr, reqHeaders) ||
+      dispatchToolsRoute(method, path, query, body, bodyStr, reqHeaders);
+    if (modRes) return modRes;
+
     // Health & Cache
     if (path === '/api/health') {
-      return jsonResponse({ status: 'ok', innertubeReady: true, version: 'GAS-InnerTube-v1', cachedLogsCount: getApiLogs().length });
+      return jsonResponse({ status: 'ok', innertubeReady: true, version: 'GAS-InnerTube-v2', cachedLogsCount: getApiLogs().length });
     }
     if (path === '/api/cache/stats') {
       return jsonResponse({ activeKeys: 0, hits: 0, misses: 0, hitRate: 'GAS CacheService' });
@@ -1210,11 +1279,17 @@ function apiDispatch(method, rawUrl, bodyStr) {
 
     // Explore
     if (path === '/api/music/explore') {
-      var cachedExp = kvGet('explore:home_feed_gas_v1');
+      var expGl = normalizeRegionCode(query.gl);
+      var expCk = 'explore:home_feed_gas_v2_' + expGl;
+      var cachedExp = kvGet(expCk);
       if (cachedExp) return jsonResponse(Object.assign({}, cachedExp, { fromCache: true }));
-      var trending = searchYouTubeMusic('J-POP ヒット チャート', 'song').slice(0, 15);
-      var newReleases = searchYouTubeMusic('J-POP 最新 アルバム', 'album').slice(0, 12);
-      var videos = searchYouTubeMusic('J-POP Official Music Video', 'video').slice(0, 12);
+      var expQuery = expGl === 'US' || expGl === 'GLOBAL' ? 'Global Top 100 Pop Hip-Hop Hits'
+        : expGl === 'KR' ? 'K-POP Top Hits Chart Melon'
+        : expGl === 'GB' ? 'UK Top 40 Singles Chart'
+        : 'J-POP ヒット チャート';
+      var trending = searchYouTubeMusicWithRegion(expQuery, 'song', expGl).slice(0, 15);
+      var newReleases = searchYouTubeMusicWithRegion(expGl === 'JP' ? 'J-POP 最新 アルバム' : 'New Music Releases Album', 'album', expGl).slice(0, 12);
+      var videos = searchYouTubeMusicWithRegion(expGl === 'JP' ? 'J-POP Official Music Video' : 'Official Music Video Hit', 'video', expGl).slice(0, 12);
       var payload = {
         trending: trending,
         newReleases: newReleases,
@@ -1228,9 +1303,10 @@ function apiDispatch(method, rawUrl, bodyStr) {
         ],
         musicVideos: videos,
         oriconRanking: getOriconChart('streaming'),
-        oriconDigital: getOriconChart('digital')
+        oriconDigital: getOriconChart('digital'),
+        region: expGl
       };
-      kvSet('explore:home_feed_gas_v1', payload, 7200);
+      kvSet(expCk, payload, 7200);
       return jsonResponse(payload);
     }
 
@@ -1255,24 +1331,25 @@ function apiDispatch(method, rawUrl, bodyStr) {
     if (path === '/api/music/search') {
       var rawQ = String(query.q || '').trim();
       var type = query.type || 'all';
+      var sGl = normalizeRegionCode(query.gl);
       if (!rawQ) return jsonResponse({ results: [], type: type });
       var expS = query.raw === '1' ? { effectiveQuery: rawQ } : expandSearchQuery(rawQ);
       var qEff = expS.effectiveQuery;
-      var sCacheKey = 'search_gas_' + type + '_' + qEff.toLowerCase();
+      var sCacheKey = 'search_gas_' + sGl + '_' + type + '_' + qEff.toLowerCase();
       var cachedS = kvGet(sCacheKey);
       if (cachedS) return jsonResponse(Object.assign({}, cachedS, { fromCache: true, originalQuery: rawQ, effectiveQuery: qEff, matchedAlias: expS.matchedAlias }));
 
       if (type === 'all') {
-        var songs = searchYouTubeMusic(qEff, 'song').slice(0, 10).map(function(x) { return Object.assign(x, { type: 'song' }); });
-        var artists = searchYouTubeMusic(qEff, 'artist').slice(0, 6).map(function(x) { return { type: 'artist', id: x.id, name: normalizeArtistName(x.title), subscribers: '', thumbnail: x.thumbnail }; });
-        var albums = searchYouTubeMusic(qEff, 'album').slice(0, 6).map(function(x) { return Object.assign(x, { type: 'album' }); });
-        var playlists = searchYouTubeMusic(qEff, 'playlist').slice(0, 6).map(function(x) { return { type: 'playlist', id: x.id, title: x.title, author: x.artist, thumbnail: x.thumbnail }; });
-        var videos = searchYouTubeMusic(qEff, 'video').slice(0, 6).map(function(x) { return Object.assign(x, { type: 'video' }); });
+        var songs = searchYouTubeMusicWithRegion(qEff, 'song', sGl).slice(0, 10).map(function(x) { return Object.assign(x, { type: 'song' }); });
+        var artists = searchYouTubeMusicWithRegion(qEff, 'artist', sGl).slice(0, 6).map(function(x) { return { type: 'artist', id: x.id, name: normalizeArtistName(x.title), subscribers: '', thumbnail: x.thumbnail }; });
+        var albums = searchYouTubeMusicWithRegion(qEff, 'album', sGl).slice(0, 6).map(function(x) { return Object.assign(x, { type: 'album' }); });
+        var playlists = searchYouTubeMusicWithRegion(qEff, 'playlist', sGl).slice(0, 6).map(function(x) { return { type: 'playlist', id: x.id, title: x.title, author: x.artist, thumbnail: x.thumbnail }; });
+        var videos = searchYouTubeMusicWithRegion(qEff, 'video', sGl).slice(0, 6).map(function(x) { return Object.assign(x, { type: 'video' }); });
         var resAll = { songs: songs, artists: artists, albums: albums, playlists: playlists, videos: videos };
         kvSet(sCacheKey, resAll, 3600);
         return jsonResponse(resAll);
       }
-      var list = searchYouTubeMusic(qEff, type).map(function(x) {
+      var list = searchYouTubeMusicWithRegion(qEff, type, sGl).map(function(x) {
         return type === 'artist' ? { type: 'artist', id: x.id, name: normalizeArtistName(x.title), thumbnail: x.thumbnail } : Object.assign(x, { type: type });
       });
       var resOne = { results: list, type: type };
@@ -1487,8 +1564,10 @@ function apiDispatch(method, rawUrl, bodyStr) {
         var item = { id: bId, title: extractRunsText(tr.title), year: extractRunsText(tr.subtitle), thumbnail: pickBestThumb(tr.thumbnailRenderer) };
         if (bId.indexOf('MPREb_') === 0) aAlbums.push(item);
       });
+      var aDesc = extractRunsText(aHeader.description);
+      var aSocial = resolveArtistSocialLinksGas(aName, aId, aDesc);
       return jsonResponse({
-        header: { id: aId, name: aName, description: extractRunsText(aHeader.description), subscribers: '', thumbnail: pickBestThumb(aHeader.thumbnail) },
+        header: Object.assign({ id: aId, name: aName, description: aDesc, subscribers: '', thumbnail: pickBestThumb(aHeader.thumbnail) }, aSocial),
         topSongs: aSongs,
         albums: aAlbums.slice(0, 12),
         singles: aSingles,
@@ -1648,6 +1727,9 @@ function apiDispatch(method, rawUrl, bodyStr) {
       return jsonResponse({ exists: true, account: sanitizeAcc(acc), notificationsCount: 0, stats: { totalAccessCount: state.totalAccessCount, totalAccountsCount: state.accounts.length } });
     }
     if (path === '/api/account/register' && method === 'POST') {
+      if (state.siteSettings && state.siteSettings.allowNewRegistrations === false) {
+        return jsonResponse({ error: '現在、管理者により新規アカウント登録が一時停止されています' }, 403);
+      }
       var uName = String(body.username || '').trim();
       var uPass = String(body.password || '').trim();
       var uEmail = String(body.email || '').trim().toLowerCase();
@@ -1753,9 +1835,13 @@ function apiDispatch(method, rawUrl, bodyStr) {
     }
     if (path === '/api/admin/login' && method === 'POST') {
       if (String(body.password || '').trim() !== ADMIN_PASSWORD) return jsonResponse({ error: '管理者パスワードが正しくありません' }, 401);
-      return jsonResponse({ success: true, role: 'admin', token: 'admin_' + Date.now() });
+      return jsonResponse({ success: true, role: 'admin', token: issueAdminTokenGas(), message: '管理者として認証されました' });
     }
     if (path === '/api/admin/overview') {
+      var authErrOv = requireAdminAuthGas(reqHeaders);
+      if (authErrOv) return authErrOv;
+      var banMap = {};
+      (state.bannedUsers || []).forEach(function(u) { banMap[String(u).toLowerCase()] = true; });
       return jsonResponse({
         stats: { totalAccessCount: state.totalAccessCount, totalAccountsCount: state.accounts.length, onlineCount: Math.max(1, Object.keys(getActiveSessionsMap()).length), totalPlaylistsCount: 0, totalNotificationsCount: state.notifications.length, totalPlaybackSeconds: state.analytics.totalPlaybackSeconds, totalPlaybackMinutes: Math.round(state.analytics.totalPlaybackSeconds / 60), totalTracksPlayed: state.analytics.totalTracksPlayed, totalLyricsViews: state.analytics.lyricsStats.views, lyricsMatchRate: 100 },
         topTracks: Object.keys(state.analytics.trackPlays).map(function(k) { return state.analytics.trackPlays[k]; }).sort(function(a, b) { return b.playCount - a.playCount; }).slice(0, 15),
@@ -1764,30 +1850,41 @@ function apiDispatch(method, rawUrl, bodyStr) {
         traffic: { hourlyVisits: state.analytics.hourlyVisits, clientDevices: state.analytics.clientDevices, clientBrowsers: state.analytics.clientBrowsers, clientOS: state.analytics.clientOS },
         lyricsStats: Object.assign({}, state.analytics.lyricsStats, { matchRate: 100 }),
         playbackErrors: state.analytics.playbackErrors.slice(0, 20),
-        accounts: state.accounts.map(sanitizeAcc),
+        accounts: state.accounts.map(function(a) { return Object.assign(sanitizeAcc(a), { isBanned: !!banMap[a.username.toLowerCase()], playlistsCount: (a.playlists || []).length, hasEmail: !!a.email }); }),
         trackOffsets: state.trackOffsets,
         recentApiLogs: getApiLogs().slice(0, 15),
-        system: { nodeVersion: 'Google Apps Script V8', uptimeSeconds: 0, memoryUsageMb: 0, lyricsCacheSize: 0 }
+        bannedUsers: state.bannedUsers || [],
+        customNgWords: state.customNgWords || [],
+        siteSettings: state.siteSettings || defaultSiteSettings(),
+        system: { nodeVersion: 'Google Apps Script V8', uptimeSeconds: 0, memoryUsageMb: 0, lyricsCacheSize: 0, kvCacheSize: 0, activeAdminSessions: getActiveAdminSessionCountGas() }
       });
     }
     if (path === '/api/track-offsets') return jsonResponse({ trackOffsets: state.trackOffsets });
     if (path === '/api/admin/track-offset' && method === 'POST') {
+      var authErrTo = requireAdminAuthGas(reqHeaders);
+      if (authErrTo) return authErrTo;
       if (body.remove) delete state.trackOffsets[body.videoId];
       else state.trackOffsets[body.videoId] = { offsetSec: Number(body.offsetSec) || 0, title: body.title || body.videoId, updatedAt: new Date().toISOString() };
       saveState(state);
       return jsonResponse({ success: true, trackOffsets: state.trackOffsets });
     }
     if (path === '/api/admin/users/delete' && method === 'POST') {
+      var authErrUd = requireAdminAuthGas(reqHeaders);
+      if (authErrUd) return authErrUd;
       state.accounts = state.accounts.filter(function(a) { return a.username.toLowerCase() !== String(body.username || '').toLowerCase(); });
       saveState(state);
       return jsonResponse({ success: true, totalAccountsCount: state.accounts.length });
     }
     if (path === '/api/admin/users/reset-password' && method === 'POST') {
+      var authErrRp = requireAdminAuthGas(reqHeaders);
+      if (authErrRp) return authErrRp;
       var rAcc = state.accounts.find(function(a) { return a.username.toLowerCase() === String(body.username || '').toLowerCase(); });
       if (rAcc) { rAcc.passwordHash = hashPassword(body.newPassword); saveState(state); }
       return jsonResponse({ success: true });
     }
     if (path === '/api/admin/broadcast-notification' && method === 'POST') {
+      var authErrBn = requireAdminAuthGas(reqHeaders);
+      if (authErrBn) return authErrBn;
       return jsonResponse({ success: true, sentCount: state.accounts.length, message: '一斉通知を送信しました' });
     }
 
@@ -1799,6 +1896,9 @@ function apiDispatch(method, rawUrl, bodyStr) {
         return jsonResponse({ comments: state.trackComments[cVid] || [] });
       }
       if (method === 'POST' && segs.length === 1) {
+        if (state.siteSettings && state.siteSettings.commentsEnabled === false) {
+          return jsonResponse({ error: '現在、管理者によりコメント投稿が一時停止されています' }, 403);
+        }
         var cmt = { id: 'cmt_' + Date.now(), videoId: cVid, timestampSec: Math.max(0, Number(body.timestampSec) || 0), formattedTime: body.formattedTime || '0:00', text: sanitizeText(body.text).sanitized, username: body.username || 'ゲストリスナー', createdAt: new Date().toISOString(), likes: 0, likedBy: [], color: body.color || '#FFFFFF' };
         if (!state.trackComments[cVid]) state.trackComments[cVid] = [];
         state.trackComments[cVid].push(cmt);
@@ -1840,6 +1940,9 @@ function apiDispatch(method, rawUrl, bodyStr) {
       return jsonResponse({ messages: state.directMessages.filter(function(m) { return m.conversationId === cId; }) });
     }
     if (path === '/api/dm/send' && method === 'POST') {
+      if (state.siteSettings && state.siteSettings.dmsEnabled === false) {
+        return jsonResponse({ error: '現在、管理者によりダイレクトメッセージ送信が一時停止されています' }, 403);
+      }
       var dMsg = { id: 'dm_' + Date.now(), conversationId: [body.sender.toLowerCase(), body.recipient.toLowerCase()].sort().join('___'), sender: body.sender, recipient: body.recipient, content: sanitizeText(body.content || '').sanitized, trackCard: body.trackCard, playlistCard: body.playlistCard, timestamp: new Date().toISOString(), read: false, reactions: {} };
       state.directMessages.push(dMsg);
       saveState(state);
@@ -1937,19 +2040,25 @@ function apiDispatch(method, rawUrl, bodyStr) {
       return jsonResponse({ success: true, message: '通報を受け付けました' });
     }
     if (path === '/api/admin/moderation/overview') {
+      var authErrMo = requireAdminAuthGas(reqHeaders);
+      if (authErrMo) return authErrMo;
       var allCmts = [];
       Object.keys(state.trackComments || {}).forEach(function(vId) {
         (state.trackComments[vId] || []).forEach(function(c) { allCmts.push(Object.assign({}, c, { videoId: vId })); });
       });
       allCmts.sort(function(a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
-      return jsonResponse({ totalComments: allCmts.length, recentComments: allCmts.slice(0, 30), reports: state.moderationReports, bannedUsers: state.bannedUsers, totalRooms: Object.keys(state.listeningRooms).length, rooms: Object.keys(state.listeningRooms).map(function(k) { return state.listeningRooms[k]; }), ngWords: DEFAULT_NG_WORDS });
+      return jsonResponse({ totalComments: allCmts.length, recentComments: allCmts.slice(0, 50), reports: state.moderationReports, bannedUsers: state.bannedUsers, totalRooms: Object.keys(state.listeningRooms).length, rooms: Object.keys(state.listeningRooms).map(function(k) { return state.listeningRooms[k]; }), ngWords: DEFAULT_NG_WORDS, customNgWords: state.customNgWords || [] });
     }
     if (path === '/api/admin/moderation/resolve-report' && method === 'POST') {
+      var authErrRr = requireAdminAuthGas(reqHeaders);
+      if (authErrRr) return authErrRr;
       var rep = state.moderationReports.find(function(r) { return r.id === body.reportId; });
       if (rep) { rep.status = body.status || 'resolved'; saveState(state); }
       return jsonResponse({ success: true, report: rep });
     }
     if (path === '/api/admin/moderation/toggle-ban' && method === 'POST') {
+      var authErrTb = requireAdminAuthGas(reqHeaders);
+      if (authErrTb) return authErrTb;
       var banU = String(body.username || '').trim();
       var bIdx = state.bannedUsers.indexOf(banU);
       var isBanned = false;
@@ -1959,6 +2068,8 @@ function apiDispatch(method, rawUrl, bodyStr) {
       return jsonResponse({ success: true, isBanned: isBanned, bannedUsers: state.bannedUsers });
     }
     if (path === '/api/admin/dm/all') {
+      var authErrDa = requireAdminAuthGas(reqHeaders);
+      if (authErrDa) return authErrDa;
       var dmMap = {};
       state.directMessages.forEach(function(m) {
         if (!dmMap[m.conversationId]) dmMap[m.conversationId] = { conversationId: m.conversationId, participants: [m.sender, m.recipient], messages: [] };
@@ -1968,6 +2079,8 @@ function apiDispatch(method, rawUrl, bodyStr) {
       return jsonResponse({ totalMessages: state.directMessages.length, totalConversations: convArr.length, conversations: convArr });
     }
     if (path.indexOf('/api/admin/dm/message/') === 0 && method === 'DELETE') {
+      var authErrDd = requireAdminAuthGas(reqHeaders);
+      if (authErrDd) return authErrDd;
       var delId = path.replace('/api/admin/dm/message/', '');
       state.directMessages = state.directMessages.filter(function(m) { return m.id !== delId; });
       saveState(state);

@@ -5,6 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import ffmpegStatic from 'ffmpeg-static';
 import type { Innertube } from 'youtubei.js';
 import {
   FREEMAKE_DOWNLOAD_SITES,
@@ -169,38 +170,71 @@ export const FREEMAKE_FORMATS: Record<FreemakeFormatId, FreemakeFormatSpec> = {
 
 // ---------- FFmpeg / FFprobe Availability Cache ----------
 
-let cachedFfmpegStatus: Promise<{ available: boolean; version: string }> | null = null;
-let cachedFfprobeAvailable: Promise<boolean> | null = null;
+let cachedFfmpegStatus: Promise<{ available: boolean; bin: string; version: string }> | null = null;
+let cachedFfprobeBin: Promise<string | null> | null = null;
 
-async function getFfmpegStatus(): Promise<{ available: boolean; version: string }> {
+async function ensureExecutableIfFile(binPath: string): Promise<void> {
+  if (!binPath || (!path.isAbsolute(binPath) && !binPath.includes(path.sep))) return;
+  try {
+    await fs.promises.access(binPath, fs.constants.X_OK);
+  } catch {
+    try {
+      await fs.promises.chmod(binPath, 0o755);
+    } catch {}
+  }
+}
+
+async function getFfmpegStatus(): Promise<{ available: boolean; bin: string; version: string }> {
   if (!cachedFfmpegStatus) {
     cachedFfmpegStatus = (async () => {
-      try {
-        const { stdout } = await execFileAsync('ffmpeg', ['-version'], { timeout: 3000 });
-        return {
-          available: true,
-          version: stdout.split('\n')[0]?.trim() || 'ffmpeg available',
-        };
-      } catch {
-        return { available: false, version: '' };
+      const candidates = [
+        process.env.FFMPEG_PATH?.trim() || '',
+        'ffmpeg',
+        typeof ffmpegStatic === 'string' ? ffmpegStatic.trim() : '',
+      ].filter(Boolean);
+
+      for (const bin of candidates) {
+        try {
+          if (path.isAbsolute(bin) || bin.includes(path.sep)) {
+            if (!fs.existsSync(bin)) continue;
+            await ensureExecutableIfFile(bin);
+          }
+          const { stdout } = await execFileAsync(bin, ['-version'], { timeout: 4000 });
+          return {
+            available: true,
+            bin,
+            version: stdout.split('\n')[0]?.trim() || 'ffmpeg available',
+          };
+        } catch {}
       }
+      return { available: false, bin: 'ffmpeg', version: '' };
     })();
   }
   return cachedFfmpegStatus;
 }
 
-async function getFfprobeAvailable(): Promise<boolean> {
-  if (!cachedFfprobeAvailable) {
-    cachedFfprobeAvailable = (async () => {
-      try {
-        await execFileAsync('ffprobe', ['-version'], { timeout: 3000 });
-        return true;
-      } catch {
-        return false;
+async function getFfprobeBinary(): Promise<string | null> {
+  if (!cachedFfprobeBin) {
+    cachedFfprobeBin = (async () => {
+      const candidates = [
+        process.env.FFPROBE_PATH?.trim() || '',
+        'ffprobe',
+      ].filter(Boolean);
+
+      for (const bin of candidates) {
+        try {
+          if (path.isAbsolute(bin) || bin.includes(path.sep)) {
+            if (!fs.existsSync(bin)) continue;
+            await ensureExecutableIfFile(bin);
+          }
+          await execFileAsync(bin, ['-version'], { timeout: 3000 });
+          return bin;
+        } catch {}
       }
+      return null;
     })();
   }
-  return cachedFfprobeAvailable;
+  return cachedFfprobeBin;
 }
 
 function sanitizeFilenameBase(name: string): string {
@@ -2377,14 +2411,14 @@ async function resolveYouTubeDirectStream(
           ? { Cookie: cookie, 'User-Agent': c.ua }
           : { 'User-Agent': c.ua };
 
-        // High-resolution HD/4K dual-stream muxing (video-only MP4/WebM + adaptive audio) when FFmpeg is present
-        if (wantsVideo && allowMuxedAdaptive && (maxVideoHeight === 0 || maxVideoHeight >= 1080)) {
+        // High-resolution adaptive dual-stream muxing (4K/1080p/720p/480p video + audio) when FFmpeg is present
+        if (wantsVideo && allowMuxedAdaptive && (maxVideoHeight === 0 || maxVideoHeight >= 480)) {
           const adaptiveVideo = sortFormatsByTargetHeight(
             adaptive.filter(
               (f: any) =>
                 typeof f?.url === 'string' &&
                 (f.mimeType?.startsWith('video/mp4') || f.mimeType?.startsWith('video/webm')) &&
-                (Number(f.height) || 0) >= 1080
+                (Number(f.height) || 0) >= 360
             ),
             maxVideoHeight
           );
@@ -2448,9 +2482,13 @@ async function resolveYouTubeDirectStream(
           const adaptive = info?.streaming_data?.adaptive_formats || [];
           const formats = info?.streaming_data?.formats || [];
 
-          if (wantsVideo && allowMuxedAdaptive && (maxVideoHeight === 0 || maxVideoHeight >= 1080)) {
+          if (wantsVideo && allowMuxedAdaptive && (maxVideoHeight === 0 || maxVideoHeight >= 480)) {
             const hdVid = sortFormatsByTargetHeight(
-              adaptive.filter((f: any) => f.mime_type?.includes('mp4') && (Number(f.height) || 0) >= 1080),
+              adaptive.filter(
+                (f: any) =>
+                  (f.mime_type?.includes('mp4') || f.mime_type?.includes('webm')) &&
+                  (Number(f.height) || 0) >= 360
+              ),
               maxVideoHeight
             );
             const hdAud = adaptive
@@ -2705,46 +2743,104 @@ function parseHmsToSec(hms: string): number {
   return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
 }
 
-async function probeMediaFile(filePath: string): Promise<{
+function parseFfmpegInspectOutput(stderr: string): {
+  durationSec: number;
+  hasVideo: boolean;
+  videoCodec: string | null;
+  videoHeight: number;
+  hasAudio: boolean;
+} {
+  let durationSec = 0;
+  const durMatch = stderr.match(/Duration:\s*(\d+:\d{2}:\d{2}(?:\.\d+)?)/);
+  if (durMatch?.[1]) {
+    const parsed = parseHmsToSec(durMatch[1]);
+    if (parsed > 0) durationSec = Math.round(parsed);
+  }
+  const vidLine = stderr.match(/Stream\s+#[^\n]*?\bVideo:\s*([a-zA-Z0-9_.-]+)[^\n]*/i);
+  let videoCodec: string | null = null;
+  let videoHeight = 0;
+  if (vidLine) {
+    videoCodec = vidLine[1].toLowerCase();
+    const resMatch = vidLine[0].match(/,\s*\d{2,5}x(\d{2,5})(?:[\s,\[]|$)/);
+    if (resMatch?.[1]) {
+      videoHeight = Number(resMatch[1]) || 0;
+    }
+  }
+  const hasAudio = /Stream\s+#[^\n]*?\bAudio:/i.test(stderr);
+  return {
+    durationSec,
+    hasVideo: Boolean(vidLine),
+    videoCodec,
+    videoHeight,
+    hasAudio,
+  };
+}
+
+async function probeMediaFile(
+  filePath: string,
+  inputHeaders?: Record<string, string>
+): Promise<{
   durationSec: number;
   hasVideo: boolean;
   videoCodec: string | null;
   videoHeight: number;
   hasAudio: boolean;
 }> {
-  const ffprobeOk = await getFfprobeAvailable();
-  if (!ffprobeOk) {
-    return { durationSec: 0, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
-  }
-  try {
-    const { stdout } = await execFileAsync(
-      'ffprobe',
-      [
-        '-v',
-        'error',
+  const ffprobeBin = await getFfprobeBinary();
+  if (ffprobeBin) {
+    try {
+      const ffprobeArgs = ['-v', 'error'];
+      if (filePath.startsWith('http') && inputHeaders && Object.keys(inputHeaders).length > 0) {
+        const hdrLines = Object.entries(inputHeaders)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join('\r\n');
+        ffprobeArgs.push('-headers', `${hdrLines}\r\n`);
+      }
+      ffprobeArgs.push(
         '-show_entries',
         'format=duration:stream=codec_type,codec_name,height',
         '-of',
         'json',
-        filePath,
-      ],
-      { timeout: 8000 }
-    );
-    const parsed = JSON.parse(String(stdout || '{}')) as any;
-    const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
-    const videoStream = streams.find((s: any) => s?.codec_type === 'video');
-    const audioStream = streams.find((s: any) => s?.codec_type === 'audio');
-    const rawDur = parseFloat(String(parsed?.format?.duration || '0'));
-    return {
-      durationSec: Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0,
-      hasVideo: Boolean(videoStream),
-      videoCodec: videoStream?.codec_name ? String(videoStream.codec_name).toLowerCase() : null,
-      videoHeight: Number(videoStream?.height) || 0,
-      hasAudio: Boolean(audioStream),
-    };
-  } catch {
-    return { durationSec: 0, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
+        filePath
+      );
+      const { stdout } = await execFileAsync(ffprobeBin, ffprobeArgs, { timeout: 8000 });
+      const parsed = JSON.parse(String(stdout || '{}')) as any;
+      const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
+      const videoStream = streams.find((s: any) => s?.codec_type === 'video');
+      const audioStream = streams.find((s: any) => s?.codec_type === 'audio');
+      const rawDur = parseFloat(String(parsed?.format?.duration || '0'));
+      return {
+        durationSec: Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0,
+        hasVideo: Boolean(videoStream),
+        videoCodec: videoStream?.codec_name ? String(videoStream.codec_name).toLowerCase() : null,
+        videoHeight: Number(videoStream?.height) || 0,
+        hasAudio: Boolean(audioStream),
+      };
+    } catch {}
   }
+
+  const ffmpegStatus = await getFfmpegStatus();
+  if (ffmpegStatus.available) {
+    const args = ['-hide_banner'];
+    if (filePath.startsWith('http') && inputHeaders && Object.keys(inputHeaders).length > 0) {
+      const hdrLines = Object.entries(inputHeaders)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join('\r\n');
+      args.push('-headers', `${hdrLines}\r\n`);
+    }
+    args.push('-i', filePath);
+    try {
+      const { stderr } = await execFileAsync(ffmpegStatus.bin, args, { timeout: 8000 });
+      return parseFfmpegInspectOutput(String(stderr || ''));
+    } catch (err: any) {
+      const stderr = String(err?.stderr || err?.message || '');
+      if (stderr.includes('Duration:') || stderr.includes('Stream #')) {
+        return parseFfmpegInspectOutput(stderr);
+      }
+    }
+  }
+
+  return { durationSec: 0, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
 }
 
 async function detectMediaContainerFromFile(
@@ -2816,8 +2912,10 @@ async function spawnFfmpegWithProgress(
   expectedDurationSec: number,
   onProgress?: (info: { processedSec: number; durationSec: number; ratio: number }) => void
 ): Promise<void> {
+  const ffmpegStatus = await getFfmpegStatus();
+  const ffmpegBin = ffmpegStatus.bin || 'ffmpeg';
   await new Promise<void>((resolve, reject) => {
-    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(ffmpegBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
     let stdoutBuf = '';
     let detectedDurationSec = expectedDurationSec > 0 ? expectedDurationSec : 0;
@@ -3939,7 +4037,16 @@ async function executeFreemakeDownloadPipeline(
       if (probedInput.durationSec > 0 && sourceKind !== 'official-preview-30s') {
         resolvedDurationSec = probedInput.durationSec;
       }
-    } else {
+    } else if (format.isVideo && !isAudioOnlyInput) {
+      const probedHls = await probeMediaFile(inputSource, inputHeaders).catch(() => null);
+      if (probedHls?.hasVideo) {
+        inputVideoCodec = probedHls.videoCodec;
+        inputVideoHeight = probedHls.videoHeight;
+        if (probedHls.durationSec > 0 && sourceKind !== 'official-preview-30s') {
+          resolvedDurationSec = probedHls.durationSec;
+        }
+      }
+    } else if (!format.isVideo) {
       isAudioOnlyInput = true;
     }
 

@@ -142,6 +142,11 @@ export interface Artist {
   subscribers?: string;
   thumbnail: string;
   description?: string;
+  xHandle?: string;
+  xUrl?: string;
+  instagramHandle?: string;
+  instagramUrl?: string;
+  officialUrl?: string;
 }
 
 export interface Album {

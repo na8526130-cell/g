@@ -63,9 +63,13 @@ export const TOOLS_CATALOG: ToolCatalogItem[] = [
     name: 'Choco-Abema',
     shortName: 'Abema',
     category: 'media',
-    subtitle: 'ABEMA TV ビューア（サイト内蔵プロキシ）',
+    subtitle: 'ABEMA TV ビューア（サーバー選択・日本中継対応）',
     mode: 'iframe',
     mountPath: '/api/tools-app/choco-abema/',
+    presets: [
+      { label: 'ABEMA', path: '/api/tools-app/choco-abema/' },
+      { label: 'サーバー選択', path: '/api/tools-app/choco-abema/__servers' },
+    ],
     repoSlug: 'kuru-bana/Choco-Abema',
   },
   {

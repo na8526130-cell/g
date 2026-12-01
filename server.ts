@@ -36,6 +36,7 @@ import { registerSoundCloakRoutes } from './src/server/tools/soundcloakRoutes.js
 import { registerNikonikoRoutes } from './src/server/tools/nikonikoRoutes.js';
 import { registerChocoAbemaRoutes } from './src/server/tools/chocoAbemaRoutes.js';
 import { registerEmbeddedToolApps } from './src/server/tools/embeddedAppsRoutes.js';
+import { resolveArtistSocialLinks } from './src/server/artistSocial.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -180,7 +181,13 @@ export async function createApp(options?: {
   const isVercel = Boolean(process.env.VERCEL);
 
   app.use(cors());
-  app.use(express.json({ limit: '10mb' }));
+  const jsonParser = express.json({ limit: '10mb' });
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/tools-app/')) {
+      return next();
+    }
+    return jsonParser(req, res, next);
+  });
 
   // Health check with KV cache stats
   app.get('/api/health', async (_req, res) => {
@@ -2372,7 +2379,7 @@ export async function createApp(options?: {
   app.get('/api/music/artist/:id', async (req, res) => {
     const artistId = req.params.id;
     const startTime = Date.now();
-    const cacheKey = `artist_profile_ja_v3_${artistId}`;
+    const cacheKey = `artist_profile_ja_v6_${artistId}`;
     const cached = kvCache.get<any>(cacheKey);
     if (cached) {
       return res.json(cached);
@@ -2408,12 +2415,21 @@ export async function createApp(options?: {
         }
       }
 
+      const artistDisplayName = normalizeArtistName(headerRaw?.title?.toString?.() || 'Artist');
+      const artistDescription = headerRaw?.description?.text || '';
+      const socialLinks = await resolveArtistSocialLinks(
+        artistDisplayName,
+        artistId,
+        artistDescription
+      ).catch(() => ({}));
+
       const header = {
         id: artistId,
-        name: normalizeArtistName(headerRaw?.title?.toString?.() || 'Artist'),
-        description: headerRaw?.description?.text || '',
+        name: artistDisplayName,
+        description: artistDescription,
         subscribers: headerRaw?.subscribers?.text || '',
         thumbnail: headerThumb,
+        ...socialLinks,
       };
 
       const topSongs: any[] = [];
@@ -2527,6 +2543,9 @@ export async function createApp(options?: {
 
       // Verified fallback for Official髭男dism if blocked
       if (artistId === 'UC84Rm0a3gimYXPtqp5O_JRw' || artistId.toLowerCase().includes('hige')) {
+        const socialLinks = await resolveArtistSocialLinks('Official髭男dism', 'UC84Rm0a3gimYXPtqp5O_JRw').catch(
+          () => ({})
+        );
         const fallbackArtist = {
           header: {
             id: 'UC84Rm0a3gimYXPtqp5O_JRw',
@@ -2535,6 +2554,7 @@ export async function createApp(options?: {
             subscribers: '340万人',
             thumbnail:
               'https://yt3.googleusercontent.com/zZy89DQBNNe9nMoOeR-xiJKiINPI1Y1YzePRO2Fwt4pj20Tm_FkBHnQODMAoxapzaT_tiSacaKR3TiVb=w544-h544-s-l90-rj',
+            ...socialLinks,
           },
           topSongs: [
             { id: 'bt8wNQJaKAk', title: 'I Love...', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:43', thumbnail: 'https://yt3.googleusercontent.com/zZy89DQBNNe9nMoOeR-xiJKiINPI1Y1YzePRO2Fwt4pj20Tm_FkBHnQODMAoxapzaT_tiSacaKR3TiVb=w544-h544-s-l90-rj' },

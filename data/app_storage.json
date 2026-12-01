@@ -1,5 +1,5 @@
 {
-  "totalAccessCount": 147,
+  "totalAccessCount": 155,
   "accounts": [
     {
       "id": "usr_1793521133121_m6do1",
@@ -327,8 +327,8 @@
     "dmsEnabled": true
   },
   "analytics": {
-    "totalPlaybackSeconds": 4412,
-    "totalTracksPlayed": 19,
+    "totalPlaybackSeconds": 5615,
+    "totalTracksPlayed": 22,
     "trackPlays": {
       "dQw4w9WgXcQ": {
         "videoId": "dQw4w9WgXcQ",
@@ -465,6 +465,22 @@
         "thumbnail": "https://yt3.googleusercontent.com/p06_HUS6IxDhAOTqJ93BxwyVOnXvFiPq-3gISdVh6-jyw2qRN1fvVOtZsQX7DdlB1kM3eZJ-NBc8wjM=w120-h120-l90-rj",
         "playCount": 1,
         "lastPlayed": "2026-11-19T11:45:51.363Z"
+      },
+      "cNrK_60gC1I": {
+        "videoId": "cNrK_60gC1I",
+        "title": "Lost In My Room (Live)",
+        "artist": "Official髭男dism",
+        "thumbnail": "https://yt3.googleusercontent.com/YknVLazXVK9znDn4PCm_Mrqt-VjGZLNL1eKdXXK588u-N_U7H3TcF6t42yfqCcr6ZJAUbYD11L9SeutdzQ=w120-h120-l90-rj",
+        "playCount": 2,
+        "lastPlayed": "2026-11-29T04:21:50.242Z"
+      },
+      "iSgswUq0Qcg": {
+        "videoId": "iSgswUq0Qcg",
+        "title": "50%",
+        "artist": "Official髭男dism",
+        "thumbnail": "https://i.ytimg.com/vi/iSgswUq0Qcg/hqdefault.jpg",
+        "playCount": 1,
+        "lastPlayed": "2026-11-29T04:21:41.410Z"
       }
     },
     "searchQueries": {
@@ -492,9 +508,15 @@
         "query": "みどりの雨よけ 髭男",
         "count": 2,
         "lastSearched": "2026-11-21T10:16:47.710Z"
+      },
+      "lost in my room": {
+        "query": "lost in my room",
+        "count": 1,
+        "lastSearched": "2026-11-29T04:19:47.380Z"
       }
     },
     "hourlyVisits": {
+      "4": 8,
       "8": 16,
       "9": 62,
       "10": 7,
@@ -506,15 +528,15 @@
     },
     "clientDevices": {
       "desktop": 1,
-      "mobile": 122,
+      "mobile": 130,
       "tablet": 0
     },
     "clientBrowsers": {
-      "Safari": 122,
+      "Safari": 130,
       "Other": 1
     },
     "clientOS": {
-      "macOS": 122,
+      "macOS": 130,
       "Other": 1
     },
     "lyricsStats": {

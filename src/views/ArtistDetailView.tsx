@@ -32,6 +32,7 @@ import {
   UserPlus,
   Sparkles,
   Download,
+  Globe,
 } from 'lucide-react';
 
 const RELATED_FALLBACK_NAMES = [
@@ -1336,7 +1337,9 @@ export const ArtistDetailView: React.FC = () => {
                     </a>
                   )}
                   <a
-                    href={`https://x.com/search?q=${encodeURIComponent(header.name)}`}
+                    href={
+                      header.xUrl || `https://x.com/search?q=${encodeURIComponent(header.name)}`
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center justify-between py-2.5 px-2 -mx-2 rounded-lg text-sm font-semibold text-white hover:bg-white/5 transition-colors"
@@ -1345,24 +1348,49 @@ export const ArtistDetailView: React.FC = () => {
                       <span className="w-5 h-5 flex items-center justify-center font-black text-sm text-white">
                         𝕏
                       </span>
-                      <span>X で「{header.name}」を探す</span>
+                      <span>
+                        {header.xHandle
+                          ? `X 公式アカウント (@${header.xHandle})`
+                          : `X で「${header.name}」を探す`}
+                      </span>
                     </span>
                     <ExternalLink className="w-4 h-4 text-neutral-400" />
                   </a>
                   <a
-                    href={`https://www.instagram.com/explore/tags/${encodeURIComponent(
-                      header.name.replace(/\s+/g, '')
-                    )}/`}
+                    href={
+                      header.instagramUrl ||
+                      `https://www.instagram.com/explore/tags/${encodeURIComponent(
+                        header.name.replace(/\s+/g, '')
+                      )}/`
+                    }
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center justify-between py-2.5 px-2 -mx-2 rounded-lg text-sm font-semibold text-white hover:bg-white/5 transition-colors"
                   >
                     <span className="flex items-center gap-3">
                       <Search className="w-5 h-5 text-neutral-300" />
-                      <span>Instagram で関連投稿を見る</span>
+                      <span>
+                        {header.instagramHandle
+                          ? `Instagram 公式アカウント (@${header.instagramHandle})`
+                          : 'Instagram で関連投稿を見る'}
+                      </span>
                     </span>
                     <ExternalLink className="w-4 h-4 text-neutral-400" />
                   </a>
+                  {header.officialUrl && (
+                    <a
+                      href={header.officialUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between py-2.5 px-2 -mx-2 rounded-lg text-sm font-semibold text-white hover:bg-white/5 transition-colors"
+                    >
+                      <span className="flex items-center gap-3">
+                        <Globe className="w-5 h-5 text-sky-400" />
+                        <span>公式サイト</span>
+                      </span>
+                      <ExternalLink className="w-4 h-4 text-neutral-400" />
+                    </a>
+                  )}
                 </div>
               </div>
             </div>

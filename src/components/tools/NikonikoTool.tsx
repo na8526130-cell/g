@@ -327,11 +327,13 @@ export const NikonikoTool: React.FC = () => {
   const attachHls = (videoId: string, q: string) => {
     const el = videoRef.current;
     if (!el) return;
+    const prevTime = Number.isFinite(el.currentTime) && el.currentTime > 0 ? el.currentTime : 0;
+    const wasPlaying = !el.paused && !el.ended;
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
-    const streamUrl = `/api/tools/nikoniko/hls/${encodeURIComponent(videoId)}/master.m3u8?quality=${encodeURIComponent(q)}`;
+    const streamUrl = `/api/tools/nikoniko/hls/${encodeURIComponent(videoId)}/master.m3u8?quality=${encodeURIComponent(q)}&t=${Date.now()}`;
     if (Hls.isSupported()) {
       const hls = new Hls();
       hlsRef.current = hls;
@@ -339,7 +341,14 @@ export const NikonikoTool: React.FC = () => {
       hls.attachMedia(el);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setVideoLoading(false);
-        el.play().catch(() => {});
+        if (prevTime > 0) {
+          try {
+            el.currentTime = prevTime;
+          } catch {}
+        }
+        if (wasPlaying || prevTime === 0) {
+          el.play().catch(() => {});
+        }
       });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
@@ -348,8 +357,20 @@ export const NikonikoTool: React.FC = () => {
         }
       });
     } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
+      const restore = () => {
+        if (prevTime > 0) {
+          try {
+            el.currentTime = prevTime;
+          } catch {}
+        }
+        if (wasPlaying || prevTime === 0) {
+          el.play().catch(() => {});
+        }
+        el.removeEventListener('loadedmetadata', restore);
+      };
+      el.addEventListener('loadedmetadata', restore);
       el.src = streamUrl;
-      el.play().catch(() => {});
+      el.load();
       setVideoLoading(false);
     }
   };

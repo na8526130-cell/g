@@ -554,7 +554,7 @@ export const api = {
     featuredPlaylists?: Playlist[];
   }> {
     return withApiMemo(
-      `artist:${artistId}`,
+      `artist_v2:${artistId}`,
       PERSIST_CACHE_TTL_MS,
       async () => {
         const res = await fetch(`/api/music/artist/${artistId}`);
