@@ -5,6 +5,12 @@ import { audioDspEngine } from '../services/audioDspEngine';
 import { SafeImage } from './SafeImage';
 import { SyncedLine, Track } from '../types/music';
 import { isSameArtist } from '../utils/artistNames';
+import { evictResolvedYtStream, resolveDirectYtStreams } from '../utils/ytStreamBridge';
+import {
+  attachMediaSourceUrl,
+  canPlayHlsStream,
+  detachHlsFromElement,
+} from '../utils/hlsAttach';
 import {
   ChevronDown,
   ChevronUp,
@@ -216,7 +222,11 @@ export const FullScreenPlayerModal: React.FC = () => {
   const [canvasActivated, setCanvasActivated] = useState(false);
   const [canvasPlayerPaused, setCanvasPlayerPaused] = useState(false);
   const [checkingMv, setCheckingMv] = useState(false);
-  const canvasIframeRef = useRef<HTMLIFrameElement>(null);
+  const canvasVideoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasStreamUrlsRef = useRef<string[]>([]);
+  const canvasStreamIdxRef = useRef<number>(0);
+  const canvasStreamRefreshedRef = useRef<boolean>(false);
+  const [activeCanvasUrl, setActiveCanvasUrl] = useState<string>('');
   const hudRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loopCycleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seekDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -448,72 +458,100 @@ export const FullScreenPlayerModal: React.FC = () => {
     isTrackBlocked,
   ]);
 
-  const sendCanvasCommand = useCallback((func: string, args: unknown = '') => {
-    try {
-      canvasIframeRef.current?.contentWindow?.postMessage(
-        JSON.stringify({ event: 'command', func, args, id: 999001, channel: 'widget' }),
-        '*'
-      );
-    } catch {}
+  const resolveCanvasStreamUrls = useCallback(async (videoId: string, forceRefresh = false) => {
+    if (forceRefresh) {
+      evictResolvedYtStream(videoId);
+    }
+    const res = await resolveDirectYtStreams(videoId, { forceRefresh, needVideo: true });
+    if (!res) return [] as string[];
+    const urls: string[] = [];
+    const seen = new Set<string>();
+
+    if (canPlayHlsStream() && res.hlsManifestUrl) {
+      seen.add(res.hlsManifestUrl);
+      urls.push(res.hlsManifestUrl);
+    }
+
+    // Direct MP4 streams (<=480p) as fast fallback
+    const isMp4 = (t: { mimeType?: string }) =>
+      String(t?.mimeType || '').toLowerCase().includes('mp4');
+    const hqSorted = [...(res.hqList || [])].sort((a, b) => {
+      const aMp4 = isMp4(a) ? 10000 : 0;
+      const bMp4 = isMp4(b) ? 10000 : 0;
+      const aScore = aMp4 + (a.height <= 480 && a.height >= 240 ? a.height : 1000 - a.height);
+      const bScore = bMp4 + (b.height <= 480 && b.height >= 240 ? b.height : 1000 - b.height);
+      return bScore - aScore;
+    });
+    for (const h of hqSorted) {
+      if (h?.url && !seen.has(h.url)) {
+        seen.add(h.url);
+        urls.push(h.url);
+      }
+    }
+    for (const c of res.combined || []) {
+      if (c?.url && !seen.has(c.url)) {
+        seen.add(c.url);
+        urls.push(c.url);
+      }
+    }
+    return urls;
   }, []);
 
-  // Listen to Canvas MV embed events: fall back on error, wait for YT mobile HUD to fade before revealing,
-  // and immediately hide & resume if ever paused so YT's || / |> buttons never appear
+  // Fetch direct muted video stream URLs whenever canvasVideoId becomes active
   useEffect(() => {
-    if (!showMvCanvas || !currentTrack?.id) return;
-    const onMessage = (ev: MessageEvent) => {
-      if (ev.source !== canvasIframeRef.current?.contentWindow) return;
-      try {
-        const data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
-        if (data?.event === 'onError') {
-          clearHudRevealTimer();
-          mvCanvasCache.set(currentTrack.id, { videoId: null });
+    if (!showMvCanvas || !canvasVideoId) {
+      canvasStreamUrlsRef.current = [];
+      canvasStreamIdxRef.current = 0;
+      canvasStreamRefreshedRef.current = false;
+      setActiveCanvasUrl('');
+      return;
+    }
+    let cancelled = false;
+    canvasStreamRefreshedRef.current = false;
+    resolveCanvasStreamUrls(canvasVideoId, false)
+      .then((urls) => {
+        if (cancelled) return;
+        if (urls.length === 0) {
+          if (currentTrack?.id) mvCanvasCache.set(currentTrack.id, { videoId: null });
           setCanvasVideoId(null);
-          setCanvasReady(false);
-          setCanvasHudClear(false);
+          setActiveCanvasUrl('');
           return;
         }
-        const state =
-          data?.event === 'onStateChange' && typeof data.info === 'number'
-            ? data.info
-            : (data?.event === 'infoDelivery' || data?.event === 'initialDelivery') &&
-              typeof data?.info?.playerState === 'number'
-            ? data.info.playerState
-            : null;
-        if (state === 1) {
-          setCanvasPlayerPaused(false);
-          if (!canvasHudClearRef.current) {
-            scheduleHudReveal(4200);
-          }
-        } else if (state === 3) {
-          if (!canvasHudClearRef.current) {
-            // Delay reveal while initial buffering completes so YT HUD timer starts after playback begins
-            scheduleHudReveal(5500);
-          }
-        } else if (state === 2) {
-          // Never show YT's paused/play overlay UI; hide & immediately resume muted background playback
-          clearCanvasTimers();
-          setCanvasPlayerPaused(true);
-          setCanvasHudClear(false);
-          sendCanvasCommand('mute');
-          sendCanvasCommand('playVideo');
-          scheduleHudReveal(3900);
-        } else if (state === 0) {
-          clearCanvasTimers();
-          setCanvasHudClear(false);
-          sendCanvasCommand('mute');
-          sendCanvasCommand('seekTo', [getPreloadStart(clipStartSec), true]);
-          sendCanvasCommand('playVideo');
-          scheduleHudReveal(4100);
-        }
-      } catch {}
+        canvasStreamUrlsRef.current = urls;
+        canvasStreamIdxRef.current = 0;
+        setActiveCanvasUrl(urls[0]);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (currentTrack?.id) mvCanvasCache.set(currentTrack.id, { videoId: null });
+        setCanvasVideoId(null);
+        setActiveCanvasUrl('');
+      });
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [showMvCanvas, currentTrack?.id, clipStartSec, sendCanvasCommand, clearCanvasTimers, scheduleHudReveal]);
+  }, [showMvCanvas, canvasVideoId, currentTrack?.id, resolveCanvasStreamUrls]);
 
-  // Loop strictly a 14-second MV clip cleanly: fade out to blurred artwork, seek 4s before clip start while hidden,
-  // wait for YouTube's HUD overlay to fade completely, then fade back in for the next 14 seconds
+  // Apply no-referrer and src changes to Canvas <video>
+  useEffect(() => {
+    const v = canvasVideoRef.current;
+    if (!v) return;
+    if (!activeCanvasUrl) {
+      v.pause();
+      detachHlsFromElement(v);
+      v.removeAttribute('src');
+      v.load();
+      return;
+    }
+    v.muted = true;
+    attachMediaSourceUrl(v, activeCanvasUrl, { requireCors: false });
+    v.play().catch(() => {});
+    return () => {
+      detachHlsFromElement(v);
+    };
+  }, [activeCanvasUrl]);
+
+  // Loop strictly a 14-second MV clip cleanly: fade out to blurred artwork, seek to clip start while hidden, fade back in
   useEffect(() => {
     if (!isCanvasVisualActive) return;
     loopCycleTimerRef.current = setTimeout(() => {
@@ -522,10 +560,15 @@ export const FullScreenPlayerModal: React.FC = () => {
       seekDelayTimerRef.current = setTimeout(() => {
         seekDelayTimerRef.current = null;
         const preloadSec = getPreloadStart(clipStartSecRef.current);
-        sendCanvasCommand('mute');
-        sendCanvasCommand('seekTo', [preloadSec, true]);
-        sendCanvasCommand('playVideo');
-        scheduleHudReveal(4100);
+        const v = canvasVideoRef.current;
+        if (v) {
+          v.muted = true;
+          try {
+            v.currentTime = preloadSec;
+          } catch {}
+          v.play().catch(() => {});
+        }
+        scheduleHudReveal(450);
       }, 550);
     }, 14000);
 
@@ -535,7 +578,7 @@ export const FullScreenPlayerModal: React.FC = () => {
         loopCycleTimerRef.current = null;
       }
     };
-  }, [isCanvasVisualActive, sendCanvasCommand, scheduleHudReveal]);
+  }, [isCanvasVisualActive, scheduleHudReveal]);
 
   // Seek smoothly ONLY while still hidden behind opacity-0 if better chorus timestamp arrives right after mount
   useEffect(() => {
@@ -546,10 +589,15 @@ export const FullScreenPlayerModal: React.FC = () => {
     if (Math.abs(preloadTarget - canvasMountStart) > 4) {
       lastHighlightSeekTrackRef.current = seekKey;
       setCanvasHudClear(false);
-      sendCanvasCommand('mute');
-      sendCanvasCommand('seekTo', [preloadTarget, true]);
-      sendCanvasCommand('playVideo');
-      scheduleHudReveal(4100);
+      const v = canvasVideoRef.current;
+      if (v) {
+        v.muted = true;
+        try {
+          v.currentTime = preloadTarget;
+        } catch {}
+        v.play().catch(() => {});
+      }
+      scheduleHudReveal(450);
     }
   }, [
     showMvCanvas,
@@ -558,7 +606,6 @@ export const FullScreenPlayerModal: React.FC = () => {
     canvasVideoId,
     clipStartSec,
     canvasMountStart,
-    sendCanvasCommand,
     scheduleHudReveal,
   ]);
 
@@ -695,17 +742,6 @@ export const FullScreenPlayerModal: React.FC = () => {
     });
   };
 
-  const originParam =
-    typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null'
-      ? `&origin=${encodeURIComponent(window.location.origin)}`
-      : '';
-  const canvasEmbedSrc =
-    showMvCanvas && canvasVideoId
-      ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-          canvasVideoId
-        )}?autoplay=1&mute=1&controls=0&disablekb=1&fs=0&iv_load_policy=3&modestbranding=1&playsinline=1&rel=0&enablejsapi=1&widgetid=999001&start=${canvasMountStart}${originParam}`
-      : '';
-
   return (
     <div className="fixed inset-0 z-50 bg-gradient-to-b from-[#2b0407] via-[#110103] to-[#040001] text-white overflow-y-auto flex flex-col justify-between animate-in slide-in-from-bottom duration-300">
       {/* Ambient Canvas Backdrop (Blurred Artwork base + Looping MV Canvas overlay) */}
@@ -721,32 +757,92 @@ export const FullScreenPlayerModal: React.FC = () => {
           />
         )}
 
-        {canvasEmbedSrc && (
+        {showMvCanvas && activeCanvasUrl && (
           <div className="absolute inset-0 overflow-hidden">
-            <iframe
-              key={canvasVideoId}
-              ref={canvasIframeRef}
-              src={canvasEmbedSrc}
-              title={`${currentTrack.title} MV Canvas`}
-              tabIndex={-1}
+            <video
+              key={canvasVideoId || 'mv-canvas'}
+              ref={canvasVideoRef}
               aria-hidden="true"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              referrerPolicy="strict-origin-when-cross-origin"
-              onLoad={() => {
+              tabIndex={-1}
+              autoPlay
+              muted
+              playsInline
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                v.muted = true;
+                const startTarget = getPreloadStart(clipStartSecRef.current);
+                if (startTarget > 1 && (!Number.isFinite(v.duration) || startTarget < v.duration - 6)) {
+                  try {
+                    v.currentTime = startTarget;
+                  } catch {}
+                }
                 setCanvasReady(true);
-                setCanvasHudClear(false);
-                scheduleHudReveal(4400);
-                try {
-                  canvasIframeRef.current?.contentWindow?.postMessage(
-                    JSON.stringify({ event: 'listening', id: 999001, channel: 'widget' }),
-                    '*'
-                  );
-                } catch {}
-                sendCanvasCommand('addEventListener', ['onStateChange']);
-                sendCanvasCommand('mute');
-                sendCanvasCommand('playVideo');
+                v.play().catch(() => {});
               }}
-              className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[max(100vw,177.78vh)] h-[max(100vh,56.25vw)] scale-[1.18] pointer-events-none border-0 transition-opacity duration-700 ${
+              onPlaying={() => {
+                setCanvasReady(true);
+                setCanvasPlayerPaused(false);
+                if (!canvasHudClearRef.current) {
+                  scheduleHudReveal(350);
+                }
+              }}
+              onPause={(e) => {
+                const v = e.currentTarget;
+                if (showMvCanvas) {
+                  v.muted = true;
+                  v.play().catch(() => {});
+                }
+              }}
+              onEnded={(e) => {
+                const v = e.currentTarget;
+                v.muted = true;
+                try {
+                  v.currentTime = getPreloadStart(clipStartSecRef.current);
+                } catch {}
+                v.play().catch(() => {});
+              }}
+              onError={() => {
+                const nextIdx = canvasStreamIdxRef.current + 1;
+                if (nextIdx < canvasStreamUrlsRef.current.length) {
+                  canvasStreamIdxRef.current = nextIdx;
+                  setActiveCanvasUrl(canvasStreamUrlsRef.current[nextIdx]);
+                  return;
+                }
+                if (!canvasStreamRefreshedRef.current && canvasVideoId) {
+                  canvasStreamRefreshedRef.current = true;
+                  resolveCanvasStreamUrls(canvasVideoId, true)
+                    .then((urls) => {
+                      if (urls.length > 0) {
+                        canvasStreamUrlsRef.current = urls;
+                        canvasStreamIdxRef.current = 0;
+                        setActiveCanvasUrl(urls[0]);
+                      } else {
+                        clearHudRevealTimer();
+                        if (currentTrack?.id) mvCanvasCache.set(currentTrack.id, { videoId: null });
+                        setCanvasVideoId(null);
+                        setActiveCanvasUrl('');
+                        setCanvasReady(false);
+                        setCanvasHudClear(false);
+                      }
+                    })
+                    .catch(() => {
+                      clearHudRevealTimer();
+                      if (currentTrack?.id) mvCanvasCache.set(currentTrack.id, { videoId: null });
+                      setCanvasVideoId(null);
+                      setActiveCanvasUrl('');
+                      setCanvasReady(false);
+                      setCanvasHudClear(false);
+                    });
+                  return;
+                }
+                clearHudRevealTimer();
+                if (currentTrack?.id) mvCanvasCache.set(currentTrack.id, { videoId: null });
+                setCanvasVideoId(null);
+                setActiveCanvasUrl('');
+                setCanvasReady(false);
+                setCanvasHudClear(false);
+              }}
+              className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 min-w-full min-h-full w-auto h-auto object-cover scale-[1.08] pointer-events-none transition-opacity duration-700 ${
                 isCanvasVisualActive ? 'opacity-80' : 'opacity-0'
               }`}
             />

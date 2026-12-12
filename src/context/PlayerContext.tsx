@@ -72,6 +72,7 @@ import { ConnectDeviceInfo, ConnectCommandPayload } from '../types/social';
 import { api, SiteSettings, SyncedAccountLibrary } from '../services/api';
 import { socialSocket } from '../services/socialSocket';
 import { audioDspEngine } from '../services/audioDspEngine';
+import { evictResolvedYtStream } from '../utils/ytStreamBridge';
 import {
   downloadUserBackupJson,
   inspectUserBackupJson,
@@ -861,7 +862,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const shouldUseDirectDsp = useMemo(() => {
     if (!currentTrack) return false;
-    if (dspFallbackIds.has(currentTrack.id)) return false;
     if (
       currentTrack.isLocal ||
       currentTrack.isSharedOffline ||
@@ -870,23 +870,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return true;
     }
     if (currentTrack.trackType === 'podcast' && Boolean(currentTrack.audioUrl)) return true;
-    const isCachedBlob = Boolean(
-      (currentTrack.isCachedOffline || cachedOfflineIds.has(currentTrack.id)) &&
-        currentTrack.audioUrl?.startsWith('blob:')
-    );
-    if (isCachedBlob && (!isOnlineState || (playerMode === 'cover' && offlinePreferCache))) {
-      return true;
+    // In MV Theater / PiP video mode when online, use the direct <video>+<audio> stream player
+    if (playerMode === 'video' && isOnlineState) {
+      return false;
     }
-    // Online YouTube tracks always play via YouTube Embed (YT.Player)
-    return false;
-  }, [
-    currentTrack,
-    dspFallbackIds,
-    playerMode,
-    cachedOfflineIds,
-    offlinePreferCache,
-    isOnlineState,
-  ]);
+    // All audio playback (cached offline OR online YouTube streams) uses direct audio streams
+    return true;
+  }, [currentTrack, playerMode, isOnlineState]);
 
   const shouldUseDirectDspRef = useRef<boolean>(shouldUseDirectDsp);
   shouldUseDirectDspRef.current = shouldUseDirectDsp;
@@ -1262,9 +1252,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [canvasEnabled, setCanvasEnabled] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.CANVAS_ENABLED);
-      return saved !== null ? JSON.parse(saved) : true;
+      return saved !== null ? JSON.parse(saved) : false;
     } catch {
-      return true;
+      return false;
     }
   });
 
@@ -2963,7 +2953,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     navigateTo('library');
   }, [navigateTo]);
 
-  // Send raw commands to active player engine (AudioDspEngine or YouTube iframe)
+  // Send raw commands to active player engine (AudioDspEngine or Direct Video Stream Player)
   const dispatchPlayCommand = useCallback(() => {
     try {
       const nav = navigator as any;
@@ -2974,9 +2964,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const win = window as any;
     if (shouldUseDirectDspRef.current) {
       audioDspEngine.play();
-      if (win.__ytPlayer && typeof win.__ytPlayer.pauseVideo === 'function') {
+      if (win.__streamVideoPlayer && typeof win.__streamVideoPlayer.pause === 'function') {
         try {
-          win.__ytPlayer.pauseVideo();
+          win.__streamVideoPlayer.pause();
         } catch {}
       }
       return;
@@ -2986,17 +2976,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         win.__localAudio.play().catch(() => {});
       } catch {}
     }
-    if (win.__ytPlayer && typeof win.__ytPlayer.playVideo === 'function') {
-      win.__ytPlayer.playVideo();
-      return;
-    }
-    const mainIframe = document.querySelector('iframe#yt-player-frame-mount') as HTMLIFrameElement | null;
-    if (mainIframe?.contentWindow) {
-      try {
-        mainIframe.contentWindow.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
-      } catch {
-        // ignore
-      }
+    if (win.__streamVideoPlayer && typeof win.__streamVideoPlayer.play === 'function') {
+      win.__streamVideoPlayer.play();
     }
   }, []);
 
@@ -3008,17 +2989,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         win.__localAudio.pause();
       } catch {}
     }
-    if (win.__ytPlayer && typeof win.__ytPlayer.pauseVideo === 'function') {
-      win.__ytPlayer.pauseVideo();
-      return;
-    }
-    const mainIframe = document.querySelector('iframe#yt-player-frame-mount') as HTMLIFrameElement | null;
-    if (mainIframe?.contentWindow) {
-      try {
-        mainIframe.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":""}', '*');
-      } catch {
-        // ignore
-      }
+    if (win.__streamVideoPlayer && typeof win.__streamVideoPlayer.pause === 'function') {
+      win.__streamVideoPlayer.pause();
     }
   }, []);
 
@@ -3154,27 +3126,22 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             typeof document !== 'undefined' && document.hidden ? 0 : crossfadeDuration,
           djEqSweep,
         });
+      } else {
+        // Immediately stop any previously playing track so the old song cannot leak while resolving the new one
+        audioDspEngine.stopAll(true);
       }
 
-      // For online YouTube tracks, load YouTube Embed (YT.Player) synchronously inside the click gesture
-      if (!needsOfflineHydration && !isCurrentlyOffline) {
-        const isPodcastRss = track.trackType === 'podcast' && Boolean(track.audioUrl);
-        if (!isPodcastRss) {
-          const targetYtId = track.podcastVideoId || track.id;
-          const win = window as any;
-          if (win.__ytPlayer && typeof win.__ytPlayer.loadVideoById === 'function') {
-            try {
-              if (!isMutedRef.current && typeof win.__ytPlayer.unMute === 'function') {
-                win.__ytPlayer.unMute();
-              }
-              if (typeof win.__ytPlayer.setVolume === 'function') {
-                win.__ytPlayer.setVolume(targetVolumeRef.current);
-              }
-              win.__ytManualLoadAt = { videoId: targetYtId, ts: Date.now() };
-              win.__ytPlayer.loadVideoById({ videoId: targetYtId, startSeconds: 0 });
-            } catch {}
+      // Prime direct video element if currently in video mode so user gesture carries over
+      const win = window as any;
+      if (win.__streamVideoPlayer) {
+        try {
+          if (typeof win.__streamVideoPlayer.pause === 'function') {
+            win.__streamVideoPlayer.pause();
           }
-        }
+          if (typeof win.__streamVideoPlayer.prime === 'function') {
+            win.__streamVideoPlayer.prime();
+          }
+        } catch {}
       }
 
       let resolvedTrack = normalizeTrack(track);
@@ -3269,10 +3236,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch {}
       }
 
-      // Reset volume to target volume when new track begins
-      const win = window as any;
-      if (win.__ytPlayer && typeof win.__ytPlayer.setVolume === 'function') {
-        win.__ytPlayer.setVolume(targetVolumeRef.current);
+      // Apply target volume on audio DSP and direct video stream player
+      audioDspEngine.setVolume(targetVolumeRef.current, isMutedRef.current);
+      if (win.__streamVideoPlayer && typeof win.__streamVideoPlayer.setVolume === 'function') {
+        win.__streamVideoPlayer.setVolume(targetVolumeRef.current, isMutedRef.current);
       }
 
       // Update history & stats
@@ -3405,13 +3372,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         win.__localAudio.currentTime = clamped;
       } catch {}
     }
-    if (!shouldUseDirectDspRef.current && win.__ytPlayer && typeof win.__ytPlayer.seekTo === 'function') {
-      win.__ytPlayer.seekTo(clamped, true);
+    if (!shouldUseDirectDspRef.current && win.__streamVideoPlayer && typeof win.__streamVideoPlayer.seekTo === 'function') {
+      win.__streamVideoPlayer.seekTo(clamped);
     }
   }, []);
 
   const skipBySeconds = useCallback((delta: number) => {
-    const cur = audioDspEngine.getCurrentElement()?.currentTime ?? progressRef.current;
+    const cur =
+      shouldUseDirectDspRef.current
+        ? audioDspEngine.getCurrentElement()?.currentTime ?? progressRef.current
+        : (window as any).__streamVideoPlayer?.getCurrentTime?.() ?? progressRef.current;
     const maxDur = durationRef.current > 0 ? durationRef.current : 999999;
     seekTo(Math.max(0, Math.min(maxDur, cur + delta)));
   }, [seekTo]);
@@ -3430,16 +3400,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       audioDspEngine.play();
       return;
     }
-    if (win.__ytPlayer) {
-      if (typeof win.__ytPlayer.setVolume === 'function') {
-        win.__ytPlayer.setVolume(targetVolumeRef.current);
-      }
-      if (typeof win.__ytPlayer.seekTo === 'function') {
-        win.__ytPlayer.seekTo(0, true);
-      }
-      if (typeof win.__ytPlayer.playVideo === 'function') {
-        win.__ytPlayer.playVideo();
-      }
+    if (win.__streamVideoPlayer) {
+      win.__streamVideoPlayer.setVolume?.(targetVolumeRef.current, isMutedRef.current);
+      win.__streamVideoPlayer.seekTo?.(0);
+      win.__streamVideoPlayer.play?.();
       return;
     }
     dispatchPlayCommand();
@@ -3598,28 +3562,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           })();
         } else {
-          setCurrentTrack(target);
-          const isPodcastRss = target.trackType === 'podcast' && Boolean(target.audioUrl);
-          let loadedYtSynchronously = false;
-          if (!isPodcastRss) {
-            const win = window as any;
-            const targetYtId = target.podcastVideoId || target.id;
-            if (win.__ytPlayer) {
-              if (!isMutedRef.current && typeof win.__ytPlayer.unMute === 'function') {
-                win.__ytPlayer.unMute();
-              }
-              if (typeof win.__ytPlayer.setVolume === 'function') {
-                win.__ytPlayer.setVolume(targetVolumeRef.current);
-              }
-              if (typeof win.__ytPlayer.loadVideoById === 'function') {
-                win.__ytManualLoadAt = { videoId: targetYtId, ts: Date.now() };
-                win.__ytPlayer.loadVideoById({ videoId: targetYtId, startSeconds: 0 });
-                loadedYtSynchronously = true;
-              }
-            }
+          if (isManualSkip) {
+            audioDspEngine.stopAll(true);
           }
-          if (!loadedYtSynchronously && !isPodcastRss) {
-            dispatchPlayCommand();
+          setCurrentTrack(target);
+          const win = window as any;
+          if (!shouldUseDirectDspRef.current && win.__streamVideoPlayer?.prime) {
+            try {
+              win.__streamVideoPlayer.prime();
+            } catch {}
           }
         }
       };
@@ -3775,28 +3726,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           showToast('オフライン再生可能な前の曲が見つかりませんでした', 'warning', 2800);
         })();
       } else {
+        audioDspEngine.stopAll(true);
         setCurrentTrack(rawPrev);
-        const isPodcastRss = rawPrev.trackType === 'podcast' && Boolean(rawPrev.audioUrl);
-        let loadedYtSynchronously = false;
-        if (!isPodcastRss) {
-          const win = window as any;
-          const targetYtId = rawPrev.podcastVideoId || rawPrev.id;
-          if (win.__ytPlayer) {
-            if (!isMutedRef.current && typeof win.__ytPlayer.unMute === 'function') {
-              win.__ytPlayer.unMute();
-            }
-            if (typeof win.__ytPlayer.setVolume === 'function') {
-              win.__ytPlayer.setVolume(targetVolumeRef.current);
-            }
-            if (typeof win.__ytPlayer.loadVideoById === 'function') {
-              win.__ytManualLoadAt = { videoId: targetYtId, ts: Date.now() };
-              win.__ytPlayer.loadVideoById({ videoId: targetYtId, startSeconds: 0 });
-              loadedYtSynchronously = true;
-            }
-          }
-        }
-        if (!loadedYtSynchronously && !isPodcastRss) {
-          dispatchPlayCommand();
+        const win = window as any;
+        if (!shouldUseDirectDspRef.current && win.__streamVideoPlayer?.prime) {
+          try {
+            win.__streamVideoPlayer.prime();
+          } catch {}
         }
       }
     } else {
@@ -4129,8 +4065,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     audioDspEngine.setVolume(clamped, nextMuted);
     const win = window as any;
-    if (win.__ytPlayer && typeof win.__ytPlayer.setVolume === 'function') {
-      win.__ytPlayer.setVolume(clamped);
+    if (win.__streamVideoPlayer && typeof win.__streamVideoPlayer.setVolume === 'function') {
+      win.__streamVideoPlayer.setVolume(clamped, nextMuted);
     }
   }, [isMuted]);
 
@@ -4139,12 +4075,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const next = !prev;
       audioDspEngine.setVolume(targetVolumeRef.current, next);
       const win = window as any;
-      if (win.__ytPlayer) {
-        if (next && typeof win.__ytPlayer.mute === 'function') {
-          win.__ytPlayer.mute();
-        } else if (!next && typeof win.__ytPlayer.unMute === 'function') {
-          win.__ytPlayer.unMute();
-        }
+      if (win.__streamVideoPlayer && typeof win.__streamVideoPlayer.setVolume === 'function') {
+        win.__streamVideoPlayer.setVolume(targetVolumeRef.current, next);
       }
       return next;
     });
@@ -4187,8 +4119,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     audioDspEngine.setPlaybackRate(rate);
     try {
       const win = window as any;
-      if (win.__ytPlayer && typeof win.__ytPlayer.setPlaybackRate === 'function') {
-        win.__ytPlayer.setPlaybackRate(rate);
+      if (win.__streamVideoPlayer && typeof win.__streamVideoPlayer.setPlaybackRate === 'function') {
+        win.__streamVideoPlayer.setPlaybackRate(rate);
       }
       const localAudio = document.querySelector('audio#local-audio-element') as HTMLAudioElement;
       if (localAudio) {
@@ -5313,36 +5245,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const targetVol = targetVolumeRef.current;
       const win = window as any;
 
-      // 1. Crossfade volume modulation (YT fallback only — audioDspEngine handles dual-deck crossfade directly)
-      if (!shouldUseDirectDspRef.current && crossfadeDuration > 0 && total > crossfadeDuration * 2 && targetVol > 0 && !isMuted) {
-        // Fade in during initial seconds only during continuous playlist transition
-        if (isTransitioningEarlyRef.current && current < crossfadeDuration) {
-          const fadeInFactor = Math.min(1, Math.max(0.4, current / crossfadeDuration));
-          const fadeVol = Math.round(targetVol * fadeInFactor);
-          if (win.__ytPlayer && typeof win.__ytPlayer.setVolume === 'function') {
-            win.__ytPlayer.setVolume(fadeVol);
-          }
-        } else if (total - current <= crossfadeDuration) {
-          // Fade out near end of track
-          const remaining = Math.max(0, total - current);
-          const fadeOutFactor = Math.max(0, remaining / crossfadeDuration);
-          const fadeVol = Math.round(targetVol * fadeOutFactor);
-          if (win.__ytPlayer && typeof win.__ytPlayer.setVolume === 'function') {
-            win.__ytPlayer.setVolume(fadeVol);
-          }
-        } else {
-          if (isTransitioningEarlyRef.current) {
-            isTransitioningEarlyRef.current = false;
-          }
-          // Ensure normal target volume is active so previous track's fade-out never leaves YT muted
-          if (win.__ytPlayer && typeof win.__ytPlayer.getVolume === 'function' && typeof win.__ytPlayer.setVolume === 'function') {
-            try {
-              if (Math.abs((win.__ytPlayer.getVolume() ?? targetVol) - targetVol) > 2) {
-                win.__ytPlayer.setVolume(targetVol);
-              }
-            } catch {}
-          }
-        }
+      // 1. Direct Video Player keeps steady target volume (audioDspEngine handles dual-deck crossfade)
+      if (!shouldUseDirectDspRef.current && win.__streamVideoPlayer?.setVolume) {
+        try {
+          win.__streamVideoPlayer.setVolume(targetVol, isMuted);
+        } catch {}
       }
 
       // 2. Digest Highlight Mode (25s highlight clip per track)
@@ -5465,11 +5372,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [dispatchPlayCommand]
   );
 
-  const fallbackInProgressRef = useRef<boolean>(false);
-  const triedIdsRef = useRef<Set<string>>(new Set());
-
   const onPlayerError = useCallback(
-    async (errorCode: number, _errorMsg?: string) => {
+    async (_errorCode: number, errorMsg?: string) => {
       if (!currentTrack) return;
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -5478,6 +5382,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setCurrentTrack(normalizeTrack(cached));
           return;
         }
+        userIntendedPlayingRef.current = false;
+        setIsPlaying(false);
+        setIsBuffering(false);
         showToast(
           'オフライン中のためストリーミング再生できませんでした',
           'warning',
@@ -5492,65 +5399,25 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
-      // Error 101/150: The owner has disabled embedding on other websites
-      // Error 100: Video not found/removed
-      // Error 2: Invalid parameter
-      if (errorCode === 101 || errorCode === 150 || errorCode === 100 || errorCode === 2) {
-        if (fallbackInProgressRef.current) return;
-        fallbackInProgressRef.current = true;
-        triedIdsRef.current.add(currentTrack.id);
-
-        showToast(`⚠️ 埋め込み制限（エラー${errorCode}）を検知。代替の公式音源へ自動切替中...`, 'warning', 3500);
-
-        try {
-          const excludeParam = encodeURIComponent(Array.from(triedIdsRef.current).join(','));
-          const res = await fetch(
-            `/api/music/fallback?title=${encodeURIComponent(currentTrack.title)}&artist=${encodeURIComponent(
-              currentTrack.artist
-            )}&exclude=${excludeParam}`
-          );
-          const data = await res.json();
-
-          if (data.success && data.track && data.track.id) {
-            const alternate = data.track;
-            const updatedTrack: Track = {
-              ...currentTrack,
-              id: alternate.id,
-              title: alternate.title || currentTrack.title,
-              artist: alternate.artist || currentTrack.artist,
-              thumbnail: alternate.thumbnail || currentTrack.thumbnail,
-              duration: alternate.duration || currentTrack.duration,
-              durationSeconds: alternate.durationSeconds || currentTrack.durationSeconds,
-            };
-
-            // Update in queue
-            setQueue((prev) =>
-              prev.map((t, idx) => (idx === queueIndex || t.id === currentTrack.id ? updatedTrack : t))
-            );
-            setCurrentTrack(updatedTrack);
-            setIsPlaying(true);
-            userIntendedPlayingRef.current = true;
-
-            showToast(`✅ 埋め込み可能な代替音源（公式トピック版）へ自動切替しました`, 'success', 4000);
-
-            setTimeout(() => {
-              fallbackInProgressRef.current = false;
-            }, 1500);
-            return;
-          }
-        } catch (err) {
-          console.warn('[AutoFallback] Failed to fetch alternative:', err);
+      // Never substitute a different song or auto-skip on stream failure; keep the exact track and offer retry
+      userIntendedPlayingRef.current = false;
+      setIsPlaying(false);
+      setIsBuffering(false);
+      const retryTarget = currentTrack;
+      showToast(
+        errorMsg || `「${retryTarget.title}」のストリーム取得に失敗しました`,
+        'warning',
+        4500,
+        {
+          label: '再取得',
+          onClick: () => {
+            evictResolvedYtStream(retryTarget.podcastVideoId || retryTarget.id);
+            playTrack(retryTarget);
+          },
         }
-
-        // If fallback fails, skip to next track in queue smoothly
-        showToast(`⚠️ 再生可能な代替音源が見つからないため、次の曲へスキップします`, 'info', 3000);
-        setTimeout(() => {
-          fallbackInProgressRef.current = false;
-          nextTrack();
-        }, 1200);
-      }
+      );
     },
-    [currentTrack, queueIndex, nextTrack, showToast]
+    [currentTrack, playTrack, showToast]
   );
 
   const downloadTrackOffline = useCallback(

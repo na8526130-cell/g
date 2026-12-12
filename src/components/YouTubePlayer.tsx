@@ -1,12 +1,25 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlayer } from '../context/PlayerContext';
-import { api } from '../services/api';
 import { audioDspEngine } from '../services/audioDspEngine';
 import { forceRefreshSharedBlobUrl } from '../services/offlineStorage';
 import {
+  BridgeAudioTrack,
+  BridgeVideoTrack,
+  ResolvedDirectYtStreams,
+  evictResolvedYtStream,
+  fetchStreamBlobViaBridge,
+  pickAudioStreamFormat,
+  resolveDirectYtStreams,
+} from '../utils/ytStreamBridge';
+import {
+  attachMediaSourceUrl,
+  canPlayHlsStream,
+  detachHlsFromElement,
+  getAttachedMediaUrl,
+} from '../utils/hlsAttach';
+import {
   X,
   Tv,
-  ShieldCheck,
   Maximize2,
   Minimize2,
   Play,
@@ -17,11 +30,9 @@ import {
   FileText,
   Volume2,
   VolumeX,
-  Sparkles,
   Music,
-  Copy,
-  Check,
   Zap,
+  RefreshCw,
 } from 'lucide-react';
 
 function formatSeconds(secs: number): string {
@@ -31,21 +42,6 @@ function formatSeconds(secs: number): string {
   const seconds = total % 60;
   return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
 }
-
-declare global {
-  interface Window {
-    YT: any;
-    YTConfig: any;
-    onYouTubeIframeAPIReady: () => void;
-    __ytPlayer: any;
-  }
-}
-
-const YOUTUBE_NOCOOKIE_HOST = 'https://www.youtube-nocookie.com';
-
-// 1-second lossless silent WAV data URI to keep the browser's native AudioSession active in the background
-const SILENT_AUDIO_LOOP =
-  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAD///8=';
 
 export const YouTubePlayer: React.FC = () => {
   const {
@@ -69,6 +65,7 @@ export const YouTubePlayer: React.FC = () => {
     setDanmakuEnabled,
     setLyricsOpen,
     backgroundPlaybackEnabled,
+    playbackRate,
     userIntendedPlayingRef,
     onPlayerTimeUpdate,
     onPlayerStateChange,
@@ -83,21 +80,14 @@ export const YouTubePlayer: React.FC = () => {
     crossfadeDuration,
     djEqSweep,
     setAudioStreamMeta,
-    markDspFallback,
     showToast,
     setIsBuffering,
     setBufferedPercent,
   } = usePlayer();
 
-  const playerRef = useRef<any>(null);
-  const isApiLoaded = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const ytContainerRef = useRef<HTMLDivElement>(null);
-  const intervalRef = useRef<any>(null);
-  const keepAliveAudioRef = useRef<HTMLAudioElement | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const oscillatorRef = useRef<OscillatorNode | null>(null);
-  const [copiedEmbed, setCopiedEmbed] = React.useState(false);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const syncAudioElRef = useRef<HTMLAudioElement | null>(null);
 
   const shouldUseDirectDspRef = useRef<boolean>(shouldUseDirectDsp);
   shouldUseDirectDspRef.current = shouldUseDirectDsp;
@@ -107,14 +97,21 @@ export const YouTubePlayer: React.FC = () => {
   volumeRef.current = volume;
   const isMutedRef = useRef<boolean>(isMuted);
   isMutedRef.current = isMuted;
-  const dspLastLoadAtRef = useRef<number>(0);
-  const lastYtLoadAtRef = useRef<number>(0);
-  const initialVideoIdRef = useRef<string | null>(null);
-  const autoplayRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const retriedSharedBlobIdsRef = useRef<Set<string>>(new Set());
-  const lastKnownTimeRef = useRef<number>(0);
-  const pendingYtSeekRef = useRef<{ videoId: string; sec: number } | null>(null);
-  const prevEngineTrackRef = useRef<{ trackId: string; mode: 'dsp' | 'yt' } | null>(null);
+  const playbackRateRef = useRef<number>(playbackRate);
+  playbackRateRef.current = playbackRate;
+  const crossfadeDurationRef = useRef<number>(crossfadeDuration);
+  crossfadeDurationRef.current = crossfadeDuration;
+  const djEqSweepRef = useRef<boolean>(djEqSweep);
+  djEqSweepRef.current = djEqSweep;
+  const bgPlaybackRef = useRef(backgroundPlaybackEnabled);
+  bgPlaybackRef.current = backgroundPlaybackEnabled;
+  const audioQualityRef = useRef(audioQuality);
+  audioQualityRef.current = audioQuality;
+  const currentTrackRef = useRef(currentTrack);
+  currentTrackRef.current = currentTrack;
+  const playerModeRef = useRef(playerMode);
+  playerModeRef.current = playerMode;
+
   const onTimeUpdateCbRef = useRef(onPlayerTimeUpdate);
   onTimeUpdateCbRef.current = onPlayerTimeUpdate;
   const onEndedCbRef = useRef(onPlayerTrackEnded);
@@ -123,64 +120,369 @@ export const YouTubePlayer: React.FC = () => {
   onStateChangeCbRef.current = onPlayerStateChange;
   const onErrorCbRef = useRef(onPlayerError);
   onErrorCbRef.current = onPlayerError;
-  const bgPlaybackRef = useRef(backgroundPlaybackEnabled);
-  bgPlaybackRef.current = backgroundPlaybackEnabled;
-  const markDspFallbackRef = useRef(markDspFallback);
-  markDspFallbackRef.current = markDspFallback;
   const showToastRef = useRef(showToast);
   showToastRef.current = showToast;
   const setIsBufferingRef = useRef(setIsBuffering);
   setIsBufferingRef.current = setIsBuffering;
   const setBufferedPercentRef = useRef(setBufferedPercent);
   setBufferedPercentRef.current = setBufferedPercent;
-  const lastYtBufferedPctRef = useRef<number>(-1);
-  const currentTrackRef = useRef(currentTrack);
-  currentTrackRef.current = currentTrack;
-  const playerModeRef = useRef(playerMode);
-  playerModeRef.current = playerMode;
+  const setAudioStreamMetaRef = useRef(setAudioStreamMeta);
+  setAudioStreamMetaRef.current = setAudioStreamMeta;
 
-  const copyTextWithFallback = (text: string) => {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(text).catch(() => {
-        fallbackCopy(text);
+  const dspLastLoadAtRef = useRef<number>(0);
+  const audioLoadSeqRef = useRef<number>(0);
+  const videoLoadSeqRef = useRef<number>(0);
+  const retriedSharedBlobIdsRef = useRef<Set<string>>(new Set());
+  const bridgeBlobUrlRef = useRef<{ trackId: string; url: string } | null>(null);
+  const lastKnownTimeRef = useRef<number>(0);
+  const prevEngineTrackRef = useRef<{ trackId: string; mode: 'dsp' | 'video' } | null>(null);
+
+  // Ordered audio stream fallback state for the current track
+  const audioCandidatesRef = useRef<{
+    trackId: string;
+    targetYtId: string;
+    candidates: BridgeAudioTrack[];
+    idx: number;
+    blobTried: boolean;
+    forceRefreshed: boolean;
+  } | null>(null);
+
+  // Video stream state (Normal combined vs High-Quality adaptive video+audio)
+  const [videoStreamMode, setVideoStreamMode] = useState<'normal' | 'hq'>('normal');
+  const videoStreamModeRef = useRef<'normal' | 'hq'>('normal');
+  videoStreamModeRef.current = videoStreamMode;
+
+  const [videoFormats, setVideoFormats] = useState<BridgeVideoTrack[]>([]);
+  const [selectedVideoFormatIdx, setSelectedVideoFormatIdx] = useState<number>(0);
+  const [videoStatusMsg, setVideoStatusMsg] = useState<string>('');
+  const [videoResolved, setVideoResolved] = useState<ResolvedDirectYtStreams | null>(null);
+  const videoResolvedRef = useRef<ResolvedDirectYtStreams | null>(null);
+  videoResolvedRef.current = videoResolved;
+
+  const activeVideoListRef = useRef<BridgeVideoTrack[]>([]);
+  const activeVideoIdxRef = useRef<number>(0);
+  const activeSyncAudioUrlRef = useRef<string>('');
+  const videoForceRefreshedRef = useRef<boolean>(false);
+  const primedVideoRef = useRef<boolean>(false);
+  const videoLastLoadAtRef = useRef<number>(0);
+  const tryNextVideoFallbackRef = useRef<(() => void) | null>(null);
+
+  const revokeBridgeBlob = () => {
+    if (bridgeBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(bridgeBlobUrlRef.current.url);
+      } catch {}
+      bridgeBlobUrlRef.current = null;
+    }
+  };
+
+  const stopDirectVideoElements = useCallback(() => {
+    const v = videoElRef.current;
+    const a = syncAudioElRef.current;
+    activeSyncAudioUrlRef.current = '';
+    if (v) {
+      try {
+        v.pause();
+        detachHlsFromElement(v);
+        v.removeAttribute('src');
+        v.load();
+      } catch {}
+    }
+    if (a) {
+      try {
+        a.pause();
+        detachHlsFromElement(a);
+        a.removeAttribute('src');
+        a.load();
+      } catch {}
+    }
+  }, []);
+
+  const applyVideoFormat = useCallback(
+    (fmt: BridgeVideoTrack, resumeSec = -1) => {
+      const v = videoElRef.current;
+      const a = syncAudioElRef.current;
+      if (!v || !fmt?.url) return;
+
+      setVideoStatusMsg('');
+      setIsBufferingRef.current(true);
+      videoLastLoadAtRef.current = Date.now();
+
+      const targetTime = resumeSec >= 0 ? resumeSec : v.currentTime || 0;
+      const syncUrl = fmt.audioUrl || '';
+      activeSyncAudioUrlRef.current = syncUrl;
+
+      v.muted = isMutedRef.current;
+      v.volume = isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current / 100));
+      v.playbackRate = playbackRateRef.current || 1;
+      attachMediaSourceUrl(v, fmt.url, {
+        mimeType: fmt.mimeType,
+        requireCors: false,
+        onHlsFatalError: () => {
+          tryNextVideoFallbackRef.current?.();
+        },
       });
-    } else {
-      fallbackCopy(text);
-    }
+
+      if (a) {
+        if (syncUrl) {
+          a.muted = isMutedRef.current;
+          a.volume = isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current / 100));
+          a.playbackRate = playbackRateRef.current || 1;
+          attachMediaSourceUrl(a, syncUrl, {
+            requireCors: false,
+            onHlsFatalError: () => {
+              tryNextVideoFallbackRef.current?.();
+            },
+          });
+        } else {
+          try {
+            a.pause();
+            detachHlsFromElement(a);
+            a.removeAttribute('src');
+            a.load();
+          } catch {}
+        }
+      }
+
+      if (targetTime > 0.5) {
+        const applyTime = (el: HTMLMediaElement) => {
+          const seekFn = () => {
+            try {
+              el.currentTime = targetTime;
+            } catch {}
+          };
+          if (el.readyState >= 1) seekFn();
+          else el.addEventListener('loadedmetadata', seekFn, { once: true });
+        };
+        applyTime(v);
+        if (a && syncUrl) applyTime(a);
+      }
+
+      const tr = currentTrackRef.current;
+      if (tr) {
+        setAudioStreamMetaRef.current({
+          videoId: tr.podcastVideoId || tr.id,
+          quality: audioQualityRef.current,
+          codec: fmt.isHls
+            ? 'HLS Direct Stream'
+            : fmt.audioUrl
+            ? `HD Stream (${fmt.label} + AAC)`
+            : `MP4 Direct (${fmt.label})`,
+          bitrateKbps: fmt.height >= 1080 ? 2500 : fmt.height >= 720 ? 1500 : 600,
+          sampleRateHz: 48000,
+          channels: 2,
+          mimeType: fmt.mimeType || 'video/mp4',
+          usingDirectDsp: false,
+        });
+      }
+
+      if (userIntendedPlayingRef.current || isPlayingRef.current) {
+        v.play().catch((err) => {
+          if (err?.name === 'AbortError') return;
+          if (err?.name === 'NotAllowedError') {
+            onStateChangeCbRef.current(false);
+          }
+        });
+        if (a && syncUrl) {
+          a.play().catch(() => {});
+        }
+      }
+    },
+    [userIntendedPlayingRef]
+  );
+
+  // Register global __streamVideoPlayer interface for PlayerContext commands
+  useEffect(() => {
+    const SILENT_WAV =
+      'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAD///8=';
+    const api = {
+      prime: () => {
+        const v = videoElRef.current;
+        const a = syncAudioElRef.current;
+        if (!v || primedVideoRef.current || getAttachedMediaUrl(v) || !v.paused) return;
+        primedVideoRef.current = true;
+        try {
+          if (a && !getAttachedMediaUrl(a) && a.paused) {
+            a.muted = true;
+            a.src = SILENT_WAV;
+            a.play()
+              .then(() => {
+                if (!activeSyncAudioUrlRef.current) {
+                  a.pause();
+                  a.removeAttribute('src');
+                  a.load();
+                  a.muted = isMutedRef.current;
+                }
+              })
+              .catch(() => {
+                a.muted = isMutedRef.current;
+              });
+          }
+        } catch {}
+      },
+      play: () => {
+        const v = videoElRef.current;
+        const a = syncAudioElRef.current;
+        if (v && getAttachedMediaUrl(v)) {
+          v.play().catch(() => {});
+          if (activeSyncAudioUrlRef.current && a && getAttachedMediaUrl(a)) {
+            if (Math.abs(a.currentTime - v.currentTime) > 0.25) {
+              try {
+                a.currentTime = v.currentTime;
+              } catch {}
+            }
+            a.play().catch(() => {});
+          }
+        }
+      },
+      pause: () => {
+        const v = videoElRef.current;
+        const a = syncAudioElRef.current;
+        if (v && !v.paused) v.pause();
+        if (a && !a.paused) a.pause();
+      },
+      seekTo: (sec: number) => {
+        const v = videoElRef.current;
+        const a = syncAudioElRef.current;
+        const clamped = Math.max(0, sec);
+        if (v && getAttachedMediaUrl(v) && Number.isFinite(clamped)) {
+          try {
+            v.currentTime = clamped;
+          } catch {}
+        }
+        if (a && activeSyncAudioUrlRef.current && getAttachedMediaUrl(a) && Number.isFinite(clamped)) {
+          try {
+            a.currentTime = clamped;
+          } catch {}
+        }
+      },
+      setVolume: (vol: number, muted: boolean) => {
+        const htmlVol = muted ? 0 : Math.max(0, Math.min(1, vol / 100));
+        if (videoElRef.current) {
+          videoElRef.current.volume = htmlVol;
+          videoElRef.current.muted = muted;
+        }
+        if (syncAudioElRef.current) {
+          syncAudioElRef.current.volume = htmlVol;
+          syncAudioElRef.current.muted = muted;
+        }
+      },
+      setPlaybackRate: (rate: number) => {
+        if (videoElRef.current) videoElRef.current.playbackRate = rate;
+        if (syncAudioElRef.current) syncAudioElRef.current.playbackRate = rate;
+      },
+      getCurrentTime: () => videoElRef.current?.currentTime || 0,
+      getDuration: () => videoElRef.current?.duration || 0,
+    };
+
+    (window as any).__streamVideoPlayer = api;
+    return () => {
+      if ((window as any).__streamVideoPlayer === api) {
+        (window as any).__streamVideoPlayer = null;
+      }
+    };
+  }, []);
+
+  // Build ordered deduplicated candidate list for audio-only streaming (HLS AAC first, then direct AAC, then Opus/muxed)
+  const buildOrderedAudioCandidates = (
+    resolved: ResolvedDirectYtStreams,
+    qual: string
+  ): BridgeAudioTrack[] => {
+    const primary = pickAudioStreamFormat(resolved, qual, { preferHls: true });
+    const out: BridgeAudioTrack[] = [];
+    const seen = new Set<string>();
+    const isAac = (t: BridgeAudioTrack) =>
+      !t.isMuxed &&
+      !t.isHls &&
+      (t.codecLabel === 'AAC' ||
+        t.codecLabel === 'M4A' ||
+        String(t.mimeType || '').toLowerCase().includes('mp4'));
+    const pushIf = (t?: BridgeAudioTrack | null) => {
+      if (!t?.url || seen.has(t.url)) return;
+      seen.add(t.url);
+      out.push(t);
+    };
+    pushIf(primary);
+    const verifiedHls = resolved.audioList.filter((t) => t.verified && t.isHls);
+    const unverifiedHls = resolved.audioList.filter((t) => !t.verified && t.isHls);
+    const verifiedAac = resolved.audioList.filter((t) => t.verified && isAac(t));
+    const unverifiedAac = resolved.audioList.filter((t) => !t.verified && isAac(t));
+    const verifiedOtherAudio = resolved.audioList.filter(
+      (t) => t.verified && !t.isHls && !t.isMuxed && !isAac(t)
+    );
+    const unverifiedOtherAudio = resolved.audioList.filter(
+      (t) => !t.verified && !t.isHls && !t.isMuxed && !isAac(t)
+    );
+    const verifiedMux = resolved.audioList.filter((t) => t.verified && t.isMuxed);
+    const unverifiedMux = resolved.audioList.filter((t) => !t.verified && t.isMuxed);
+
+    verifiedHls.forEach(pushIf);
+    verifiedAac.forEach(pushIf);
+    unverifiedHls.forEach(pushIf);
+    unverifiedAac.forEach(pushIf);
+    verifiedOtherAudio.forEach(pushIf);
+    unverifiedOtherAudio.forEach(pushIf);
+    verifiedMux.forEach(pushIf);
+    unverifiedMux.forEach(pushIf);
+    return out;
   };
 
-  const fallbackCopy = (text: string) => {
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.setAttribute('readonly', '');
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      textarea.setSelectionRange(0, text.length);
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-    } catch {
-      // ignore
-    }
-  };
+  // Load candidate index into audioDspEngine
+  const playAudioCandidate = useCallback(
+    async (
+      trackId: string,
+      targetYtId: string,
+      candidate: BridgeAudioTrack,
+      opts: { startSec?: number; autoplay?: boolean; useBlob?: boolean } = {}
+    ) => {
+      let playableSrc = candidate.url;
+      if (opts.useBlob) {
+        const blob = await fetchStreamBlobViaBridge(candidate.url, {
+          mimeType: candidate.mimeType,
+          contentLength: candidate.contentLength,
+        });
+        if (currentTrackRef.current?.id !== trackId) return;
+        revokeBridgeBlob();
+        playableSrc = URL.createObjectURL(blob);
+        bridgeBlobUrlRef.current = { trackId, url: playableSrc };
+      }
 
-  const handleCopyNocookieEmbed = () => {
-    if (!currentTrack) return;
-    const vid = currentTrack.podcastVideoId || currentTrack.id;
-    const safeTitle = currentTrack.title.replace(/"/g, '&quot;');
-    const code = `<iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/${vid}" title="${safeTitle}" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>`;
-    copyTextWithFallback(code);
-    setCopiedEmbed(true);
-    setTimeout(() => setCopiedEmbed(false), 2000);
-  };
+      if (currentTrackRef.current?.id !== trackId) return;
 
-  // Subscribe to Dual-Deck Web Audio DSP Engine events
+      setAudioStreamMetaRef.current({
+        videoId: targetYtId,
+        quality: audioQualityRef.current,
+        codec: candidate.codecLabel,
+        bitrateKbps: candidate.bitrateKbps || 128,
+        sampleRateHz: candidate.sampleRateHz || 48000,
+        channels: 2,
+        mimeType: candidate.mimeType,
+        usingDirectDsp: true,
+      });
+
+      dspLastLoadAtRef.current = Date.now();
+      audioDspEngine.loadAndPlay({
+        trackId,
+        src: playableSrc,
+        startSec: opts.startSec && opts.startSec > 0 ? opts.startSec : undefined,
+        autoplay: opts.autoplay ?? (isPlayingRef.current || userIntendedPlayingRef.current),
+        crossfadeSec:
+          opts.startSec && opts.startSec > 0
+            ? 0
+            : typeof document !== 'undefined' && document.hidden
+            ? 0
+            : crossfadeDurationRef.current,
+        djEqSweep: djEqSweepRef.current,
+      });
+    },
+    [userIntendedPlayingRef]
+  );
+
+  // Subscribe to Dual-Deck Web Audio / Native <audio> DSP Engine events
   useEffect(() => {
     const unsubTime = audioDspEngine.onTimeUpdate((cur, dur, tid) => {
       if (!shouldUseDirectDspRef.current) return;
-      if (currentTrackRef.current && tid && tid !== currentTrackRef.current.id) return;
+      if (!currentTrackRef.current || !tid || tid !== currentTrackRef.current.id) return;
       lastKnownTimeRef.current = cur;
       const fallbackDur = currentTrackRef.current?.durationSeconds || 0;
       onTimeUpdateCbRef.current(cur, dur > 0 ? dur : fallbackDur);
@@ -188,7 +490,7 @@ export const YouTubePlayer: React.FC = () => {
 
     const unsubEnded = audioDspEngine.onEnded((tid) => {
       if (!shouldUseDirectDspRef.current) return;
-      if (currentTrackRef.current && tid && tid !== currentTrackRef.current.id) return;
+      if (!currentTrackRef.current || !tid || tid !== currentTrackRef.current.id) return;
       onEndedCbRef.current();
     });
 
@@ -215,7 +517,8 @@ export const YouTubePlayer: React.FC = () => {
 
     const unsubErr = audioDspEngine.onError((tid) => {
       const tr = currentTrackRef.current;
-      if (!tr || tr.id !== tid) return;
+      if (!tr || !tid || tr.id !== tid || !shouldUseDirectDspRef.current) return;
+
       if ((tr.isSharedOffline || tr.id.startsWith('shared_')) && !retriedSharedBlobIdsRef.current.has(tr.id)) {
         retriedSharedBlobIdsRef.current.add(tr.id);
         forceRefreshSharedBlobUrl(tr.id).then((freshUrl) => {
@@ -232,16 +535,127 @@ export const YouTubePlayer: React.FC = () => {
         });
         return;
       }
+
       if (tr.isLocal || tr.isSharedOffline || (tr.trackType === 'podcast' && tr.audioUrl && !tr.podcastVideoId)) {
         showToastRef.current('音声ストリームの読み込みに失敗しました', 'warning', 3200);
         return;
       }
-      pendingYtSeekRef.current = {
-        videoId: tr.podcastVideoId || tr.id,
-        sec: lastKnownTimeRef.current || 0,
+
+      const targetYtId = tr.podcastVideoId || tr.id;
+      const state = audioCandidatesRef.current;
+
+      const tryNextAudioCandidate = async () => {
+        if (!state || state.trackId !== tr.id) return false;
+        const dspRequired = audioDspEngine.isDspGraphRequired(crossfadeDurationRef.current);
+        const pureAudioOnly = state.candidates.filter((c) => !c.isMuxed && !c.isHls);
+        const currentCand = state.candidates[state.idx];
+
+        // 1. If Web Audio DSP failed on a non-HLS direct URL, recover immediately via Origin:null bridge Blob
+        if (dspRequired && !state.blobTried && currentCand && !currentCand.isHls) {
+          const blobCand = pureAudioOnly[0] || (!currentCand.isHls ? currentCand : undefined);
+          if (blobCand && !blobCand.isHls) {
+            state.blobTried = true;
+            try {
+              await playAudioCandidate(tr.id, targetYtId, blobCand, {
+                startSec: lastKnownTimeRef.current || 0,
+                autoplay: true,
+                useBlob: true,
+              });
+              return true;
+            } catch {
+              // continue to remaining candidates
+            }
+          }
+        }
+
+        // 2. Try next pure audio-only or HLS candidate before muxed video/mp4 or Blob fallback
+        const nextIdx = state.idx + 1;
+        if (
+          nextIdx < state.candidates.length &&
+          nextIdx < 10 &&
+          !state.candidates[nextIdx].isMuxed
+        ) {
+          state.idx = nextIdx;
+          const nextCand = state.candidates[nextIdx];
+          await playAudioCandidate(tr.id, targetYtId, nextCand, {
+            startSec: lastKnownTimeRef.current || 0,
+            autoplay: true,
+            useBlob: false,
+          });
+          return true;
+        }
+
+        // 3. Try Origin:null bridge Blob on primary non-HLS direct AAC stream
+        if (!state.blobTried) {
+          const blobCand = pureAudioOnly[0] || state.candidates.find((c) => !c.isHls);
+          if (blobCand && !blobCand.isHls) {
+            state.blobTried = true;
+            try {
+              await playAudioCandidate(tr.id, targetYtId, blobCand, {
+                startSec: lastKnownTimeRef.current || 0,
+                autoplay: true,
+                useBlob: true,
+              });
+              return true;
+            } catch {
+              // continue
+            }
+          }
+        }
+
+        // 4. Force fresh InnerTube stream resolution once (with fresh visitor_id / URLs)
+        if (!state.forceRefreshed) {
+          state.forceRefreshed = true;
+          evictResolvedYtStream(targetYtId);
+          const fresh = await resolveDirectYtStreams(targetYtId, {
+            forceRefresh: true,
+            needVideo: false,
+          });
+          if (currentTrackRef.current?.id !== tr.id || !fresh) return false;
+          const freshCandidates = buildOrderedAudioCandidates(fresh, audioQualityRef.current);
+          if (freshCandidates.length === 0) return false;
+          audioCandidatesRef.current = {
+            trackId: tr.id,
+            targetYtId,
+            candidates: freshCandidates,
+            idx: 0,
+            blobTried: false,
+            forceRefreshed: true,
+          };
+          await playAudioCandidate(tr.id, targetYtId, freshCandidates[0], {
+            startSec: lastKnownTimeRef.current || 0,
+            autoplay: true,
+            useBlob: false,
+          });
+          return true;
+        }
+
+        // 5. Last resort if all pure audio-only/HLS candidates and fresh refresh failed: try muxed fallback
+        if (nextIdx < state.candidates.length && nextIdx < 10) {
+          state.idx = nextIdx;
+          const nextCand = state.candidates[nextIdx];
+          await playAudioCandidate(tr.id, targetYtId, nextCand, {
+            startSec: lastKnownTimeRef.current || 0,
+            autoplay: true,
+            useBlob: false,
+          });
+          return true;
+        }
+
+        return false;
       };
-      markDspFallbackRef.current(tr.id);
-      showToastRef.current('標準YouTube再生へシームレスに切り替えました', 'info', 2600);
+
+      tryNextAudioCandidate()
+        .then((handled) => {
+          if (!handled && currentTrackRef.current?.id === tr.id) {
+            onErrorCbRef.current(5, '音声ストリームの取得に失敗しました');
+          }
+        })
+        .catch(() => {
+          if (currentTrackRef.current?.id === tr.id) {
+            onErrorCbRef.current(5, '音声ストリームの取得に失敗しました');
+          }
+        });
     });
 
     return () => {
@@ -249,52 +663,63 @@ export const YouTubePlayer: React.FC = () => {
       unsubEnded();
       unsubState();
       unsubErr();
+      revokeBridgeBlob();
     };
-  }, [userIntendedPlayingRef]);
+  }, [playAudioCandidate, userIntendedPlayingRef]);
 
-  // Reset per-track timestamp tracker whenever currentTrack changes
+  // Reset per-track trackers when track changes
   useEffect(() => {
     lastKnownTimeRef.current = 0;
     if (currentTrack?.id) {
       retriedSharedBlobIdsRef.current.delete(currentTrack.id);
     }
+    if (bridgeBlobUrlRef.current && bridgeBlobUrlRef.current.trackId !== currentTrack?.id) {
+      revokeBridgeBlob();
+    }
   }, [currentTrack?.id]);
 
-  // Synchronize Direct Web Audio DSP playback & seamless Audio <-> MV timestamp handoff
+  // Main Playback Orchestrator (Audio Direct Stream vs MV Direct Video+Audio Stream)
   useEffect(() => {
     if (!currentTrack) {
-      audioDspEngine.stopAll();
+      audioLoadSeqRef.current += 1;
+      videoLoadSeqRef.current += 1;
+      prevEngineTrackRef.current = null;
+      audioCandidatesRef.current = null;
+      activeVideoListRef.current = [];
+      audioDspEngine.stopAll(true);
+      stopDirectVideoElements();
       setAudioStreamMeta(null);
+      setVideoFormats([]);
+      setVideoResolved(null);
+      setVideoStatusMsg('');
       return;
     }
 
+    const targetYtId = currentTrack.podcastVideoId || currentTrack.id;
+    const isTrackChange = prevEngineTrackRef.current?.trackId !== currentTrack.id;
+
     if (shouldUseDirectDsp) {
-      // Capture position if transitioning same track from MV (YT) -> Audio DSP mode
+      // Switching to Audio stream mode (cover / offline / local / podcast)
+      videoLoadSeqRef.current += 1;
+      dspLastLoadAtRef.current = Date.now();
       let handoffSec = 0;
       if (
-        prevEngineTrackRef.current?.mode === 'yt' &&
+        prevEngineTrackRef.current?.mode === 'video' &&
         prevEngineTrackRef.current.trackId === currentTrack.id &&
-        playerRef.current &&
-        typeof playerRef.current.getCurrentTime === 'function'
+        videoElRef.current
       ) {
-        try {
-          handoffSec = Math.max(0, playerRef.current.getCurrentTime() || lastKnownTimeRef.current || 0);
-        } catch {}
+        handoffSec = Math.max(0, videoElRef.current.currentTime || lastKnownTimeRef.current || 0);
       }
+      stopDirectVideoElements();
+      activeVideoListRef.current = [];
+      audioCandidatesRef.current = null;
+      prevEngineTrackRef.current = { trackId: currentTrack.id, mode: 'dsp' };
 
-      if (playerRef.current && typeof playerRef.current.pauseVideo === 'function') {
-        try {
-          playerRef.current.pauseVideo();
-        } catch {}
-      }
-
-      const targetYtId = currentTrack.podcastVideoId || currentTrack.id;
       const isLocalOrShared = Boolean(
         currentTrack.isLocal || currentTrack.isSharedOffline || currentTrack.id.startsWith('shared_')
       );
-      let streamSrc = '';
       if ((isLocalOrShared || currentTrack.isCachedOffline) && currentTrack.audioUrl) {
-        streamSrc = currentTrack.audioUrl;
+        const streamSrc = currentTrack.audioUrl;
         setAudioStreamMeta({
           videoId: currentTrack.id,
           quality: audioQuality,
@@ -309,9 +734,33 @@ export const YouTubePlayer: React.FC = () => {
           mimeType: currentTrack.audioMimeType || 'audio/mp4',
           usingDirectDsp: true,
         });
-      } else if (isLocalOrShared && !currentTrack.audioUrl) {
+        const el = audioDspEngine.getCurrentElement();
+        const sameSrcLoaded = Boolean(
+          el && !el.error && el.src && (el.src === streamSrc || el.src.endsWith(streamSrc))
+        );
+        if (!sameSrcLoaded || handoffSec > 0) {
+          dspLastLoadAtRef.current = Date.now();
+          audioDspEngine.loadAndPlay({
+            trackId: currentTrack.id,
+            src: streamSrc,
+            startSec: handoffSec > 0 ? handoffSec : undefined,
+            autoplay: isPlayingRef.current || userIntendedPlayingRef.current,
+            crossfadeSec:
+              handoffSec > 0 || (typeof document !== 'undefined' && document.hidden)
+                ? 0
+                : crossfadeDuration,
+            djEqSweep,
+          });
+        } else if (isPlayingRef.current) {
+          audioDspEngine.play();
+        } else {
+          audioDspEngine.pause();
+        }
+        return;
+      }
+
+      if (isLocalOrShared && !currentTrack.audioUrl) {
         audioDspEngine.stopAll();
-        prevEngineTrackRef.current = { trackId: currentTrack.id, mode: 'dsp' };
         if (currentTrack.isSharedOffline || currentTrack.id.startsWith('shared_')) {
           forceRefreshSharedBlobUrl(currentTrack.id).then((freshUrl) => {
             if (freshUrl && currentTrackRef.current?.id === currentTrack.id) {
@@ -325,8 +774,10 @@ export const YouTubePlayer: React.FC = () => {
           });
         }
         return;
-      } else if (currentTrack.trackType === 'podcast' && currentTrack.audioUrl) {
-        streamSrc = `/api/podcasts/proxy-audio?url=${encodeURIComponent(currentTrack.audioUrl)}`;
+      }
+
+      if (currentTrack.trackType === 'podcast' && currentTrack.audioUrl) {
+        const streamSrc = `/api/podcasts/proxy-audio?url=${encodeURIComponent(currentTrack.audioUrl)}`;
         setAudioStreamMeta({
           videoId: currentTrack.id,
           quality: 'high',
@@ -337,29 +788,6 @@ export const YouTubePlayer: React.FC = () => {
           mimeType: 'audio/mpeg',
           usingDirectDsp: true,
         });
-      } else {
-        streamSrc = `/api/music/audio-stream/${encodeURIComponent(targetYtId)}?quality=${encodeURIComponent(audioQuality)}`;
-        api
-          .getAudioStreamInfo(targetYtId, audioQuality)
-          .then((meta) => {
-            if (currentTrackRef.current?.id === currentTrack.id) {
-              setAudioStreamMeta({
-                ...meta,
-                ...audioDspEngine.getEngineTelemetry(),
-                usingDirectDsp: true,
-              });
-            }
-          })
-          .catch(() => {});
-      }
-
-      prevEngineTrackRef.current = { trackId: currentTrack.id, mode: 'dsp' };
-      const el = audioDspEngine.getCurrentElement();
-      const sameSrcLoaded = Boolean(
-        el && !el.error && el.src && (el.src === streamSrc || el.src.endsWith(streamSrc))
-      );
-
-      if (!sameSrcLoaded || handoffSec > 0) {
         dspLastLoadAtRef.current = Date.now();
         audioDspEngine.loadAndPlay({
           trackId: currentTrack.id,
@@ -372,497 +800,426 @@ export const YouTubePlayer: React.FC = () => {
               : crossfadeDuration,
           djEqSweep,
         });
-      } else if (isPlayingRef.current) {
-        audioDspEngine.play();
-      } else {
-        audioDspEngine.pause();
+        return;
       }
+
+      // Online YouTube track -> resolve directly via Origin:null InnerTube bridge (zero YouTube iframe embed!)
+      const seq = ++audioLoadSeqRef.current;
+      dspLastLoadAtRef.current = Date.now();
+      setIsBufferingRef.current(true);
+
+      // When quality changes on the same track, preserve playback position instead of restarting at 0
+      const sameTrackResumeSec = !isTrackChange && handoffSec === 0
+        ? Math.max(0, audioDspEngine.getCurrentElement()?.currentTime || lastKnownTimeRef.current || 0)
+        : handoffSec;
+
+      resolveDirectYtStreams(targetYtId, { needVideo: false })
+        .then((resolved) => {
+          if (audioLoadSeqRef.current !== seq || currentTrackRef.current?.id !== currentTrack.id) return;
+          if (!resolved || resolved.audioList.length === 0) {
+            onErrorCbRef.current(5, '音声ストリームを取得できませんでした');
+            return;
+          }
+          const candidates = buildOrderedAudioCandidates(resolved, audioQuality);
+          if (candidates.length === 0) {
+            onErrorCbRef.current(5, '再生可能な音声ストリームがありません');
+            return;
+          }
+          audioCandidatesRef.current = {
+            trackId: currentTrack.id,
+            targetYtId,
+            candidates,
+            idx: 0,
+            blobTried: false,
+            forceRefreshed: false,
+          };
+          return playAudioCandidate(currentTrack.id, targetYtId, candidates[0], {
+            startSec: sameTrackResumeSec > 0 ? sameTrackResumeSec : undefined,
+            autoplay: isPlayingRef.current || userIntendedPlayingRef.current,
+            useBlob: false,
+          });
+        })
+        .catch(() => {
+          if (audioLoadSeqRef.current !== seq || currentTrackRef.current?.id !== currentTrack.id) return;
+          onErrorCbRef.current(5, '音声ストリームの解析に失敗しました');
+        });
       return;
     }
 
-    // Switching to YT.Player (MV mode or standard YT fallback)
-    if (prevEngineTrackRef.current?.mode === 'dsp' && prevEngineTrackRef.current.trackId === currentTrack.id) {
-      const dspPos = audioDspEngine.getCurrentElement()?.currentTime || lastKnownTimeRef.current || 0;
-      if (dspPos > 0.5) {
-        pendingYtSeekRef.current = {
-          videoId: currentTrack.podcastVideoId || currentTrack.id,
-          sec: dspPos,
-        };
-      }
+    // Switching to Direct Video Stream mode (MV Theater / PiP)
+    audioLoadSeqRef.current += 1;
+    videoLastLoadAtRef.current = Date.now();
+    audioCandidatesRef.current = null;
+    let handoffSec = 0;
+    if (
+      prevEngineTrackRef.current?.mode === 'dsp' &&
+      prevEngineTrackRef.current.trackId === currentTrack.id
+    ) {
+      handoffSec =
+        audioDspEngine.getCurrentElement()?.currentTime || lastKnownTimeRef.current || 0;
     }
-    audioDspEngine.stopAll();
-    prevEngineTrackRef.current = { trackId: currentTrack.id, mode: 'yt' };
-    setAudioStreamMeta({
-      videoId: currentTrack.podcastVideoId || currentTrack.id,
-      quality: audioQuality,
-      codec: 'YouTube Player (Standard)',
-      bitrateKbps: 128,
-      sampleRateHz: 48000,
-      channels: 2,
-      mimeType: 'video/mp4',
-      usingDirectDsp: false,
-    });
-  }, [currentTrack?.id, currentTrack?.audioUrl, shouldUseDirectDsp, audioQuality]);
+    audioDspEngine.stopAll(true);
+    if (isTrackChange) {
+      stopDirectVideoElements();
+      activeVideoListRef.current = [];
+      setVideoFormats([]);
+      setVideoResolved(null);
+    }
+    prevEngineTrackRef.current = { trackId: currentTrack.id, mode: 'video' };
 
-  // Initialize YouTube IFrame API
+    const vSeq = ++videoLoadSeqRef.current;
+    videoForceRefreshedRef.current = false;
+    setVideoStatusMsg('');
+    setIsBufferingRef.current(true);
+
+    resolveDirectYtStreams(targetYtId, { needVideo: true })
+      .then((resolved) => {
+        if (videoLoadSeqRef.current !== vSeq || currentTrackRef.current?.id !== currentTrack.id) return;
+        if (!resolved) {
+          setVideoStatusMsg('動画ストリームを取得できませんでした。再取得をお試しください。');
+          setIsBufferingRef.current(false);
+          onErrorCbRef.current(5, '動画ストリームを取得できませんでした');
+          return;
+        }
+        setVideoResolved(resolved);
+
+        const preferHq = videoStreamModeRef.current === 'hq' && resolved.hqList.length > 0;
+        const list = preferHq
+          ? resolved.hqList
+          : resolved.combined.length > 0
+          ? resolved.combined
+          : resolved.hqList;
+        const effectiveMode: 'normal' | 'hq' =
+          preferHq || resolved.combined.length === 0 ? 'hq' : 'normal';
+        if (videoStreamModeRef.current !== effectiveMode) {
+          setVideoStreamMode(effectiveMode);
+        }
+
+        activeVideoListRef.current = list;
+        activeVideoIdxRef.current = 0;
+        setVideoFormats(list);
+        setSelectedVideoFormatIdx(0);
+
+        if (list.length > 0) {
+          applyVideoFormat(list[0], handoffSec > 0.5 ? handoffSec : -1);
+        } else if (canPlayHlsStream() && resolved.hlsManifestUrl) {
+          const hlsFmt: BridgeVideoTrack = {
+            url: resolved.hlsManifestUrl,
+            audioUrl: '',
+            label: '自動 (HLS)',
+            mimeType: 'application/vnd.apple.mpegurl',
+            height: 720,
+            hasAudio: true,
+            codecScore: 4,
+            clientKey: resolved.clientKey,
+            verified: true,
+            isHls: true,
+          };
+          activeVideoListRef.current = [hlsFmt];
+          activeVideoIdxRef.current = 0;
+          setVideoFormats([hlsFmt]);
+          setSelectedVideoFormatIdx(0);
+          applyVideoFormat(hlsFmt, handoffSec > 0.5 ? handoffSec : -1);
+        } else {
+          setVideoStatusMsg('利用可能な動画ストリームが見つかりませんでした。');
+          setIsBufferingRef.current(false);
+          onErrorCbRef.current(5, '利用可能な動画ストリームが見つかりません');
+        }
+      })
+      .catch(() => {
+        if (videoLoadSeqRef.current !== vSeq || currentTrackRef.current?.id !== currentTrack.id) return;
+        setVideoStatusMsg('ストリーム解析エラー。再取得ボタンをお試しください。');
+        setIsBufferingRef.current(false);
+      });
+  }, [
+    currentTrack?.id,
+    currentTrack?.podcastVideoId,
+    currentTrack?.audioUrl,
+    shouldUseDirectDsp,
+    audioQuality,
+    applyVideoFormat,
+    playAudioCandidate,
+    stopDirectVideoElements,
+  ]);
+
+  // Attach <video> & synced <audio> listeners for MV Theater / PiP mode
   useEffect(() => {
-    // Ensure YTConfig uses youtube-nocookie.com BEFORE iframe_api loads
-    window.YTConfig = {
-      ...(window.YTConfig || {}),
-      host: YOUTUBE_NOCOOKIE_HOST,
-    };
-
-    if (window.YT && window.YT.Player) {
-      initPlayer();
-      return;
-    }
-
-    if (!document.getElementById('yt-iframe-api-script')) {
-      const tag = document.createElement('script');
-      tag.id = 'yt-iframe-api-script';
-      // Official API script loads from youtube.com; YTConfig.host & player host enforce youtube-nocookie.com embeds
-      tag.src = 'https://www.youtube.com/iframe_api';
-      document.head.appendChild(tag);
-    }
-
-    const prevReady = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      if (typeof prevReady === 'function') {
-        try { prevReady(); } catch {}
-      }
-      isApiLoaded.current = true;
-      initPlayer();
-    };
-
-    // Fallback polling in case the script loaded or callback fired before listener attached
-    const timer = setInterval(() => {
-      if (window.YT && window.YT.Player && !playerRef.current) {
-        clearInterval(timer);
-        initPlayer();
-      }
-    }, 200);
-
-    return () => clearInterval(timer);
-  }, []);
-
-  const sendIframePlayCommand = () => {
+    const v = videoElRef.current;
+    const a = syncAudioElRef.current;
+    if (!v) return;
     try {
-      const iframe = (ytContainerRef.current?.querySelector('iframe') ||
-        document.querySelector('iframe#yt-player-frame-mount, iframe')) as HTMLIFrameElement;
-      if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const initPlayer = () => {
-    if (playerRef.current) return;
-    if (!ytContainerRef.current) return;
-
-    // Isolate YouTube API from React virtual DOM: create dynamic node inside container
-    ytContainerRef.current.innerHTML = '';
-    const mountEl = document.createElement('div');
-    mountEl.id = 'yt-player-frame-mount';
-    ytContainerRef.current.appendChild(mountEl);
-
-    // Enforce youtube-nocookie.com host on YTConfig prior to player instantiation
-    window.YTConfig = {
-      ...(window.YTConfig || {}),
-      host: YOUTUBE_NOCOOKIE_HOST,
-    };
-
-    const clearAutoplayRetry = () => {
-      if (autoplayRetryTimerRef.current) {
-        clearTimeout(autoplayRetryTimerRef.current);
-        autoplayRetryTimerRef.current = null;
-      }
-    };
-
-    const activeTrack = currentTrackRef.current;
-    const initialYtId =
-      activeTrack && !shouldUseDirectDspRef.current
-        ? activeTrack.podcastVideoId || activeTrack.id
-        : null;
-    initialVideoIdRef.current = initialYtId;
-
-    try {
-      const playerConfig: Record<string, any> = {
-        host: YOUTUBE_NOCOOKIE_HOST,
-        height: '100%',
-        width: '100%',
-        playerVars: {
-          autoplay: 1,
-          controls: 1,
-          disablekb: 0,
-          enablejsapi: 1,
-          fs: 1,
-          modestbranding: 1,
-          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
-          playsinline: 1,
-          rel: 0,
-        },
-        events: {
-          onReady: (event: any) => {
-            window.__ytPlayer = event.target;
-            // Enforce referrer/allow attributes without rewriting src (rewriting src breaks the YT postMessage bridge)
-            const iframeEl = ytContainerRef.current?.querySelector('iframe');
-            if (iframeEl) {
-              iframeEl.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-              iframeEl.setAttribute(
-                'allow',
-                'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
-              );
-              iframeEl.setAttribute('allowfullscreen', '');
-            }
-            event.target.setVolume(volumeRef.current);
-            if (isMutedRef.current) {
-              event.target.mute();
-            } else if (typeof event.target.unMute === 'function') {
-              event.target.unMute();
-            }
-            const trackToPlay = currentTrackRef.current;
-            if (trackToPlay && !shouldUseDirectDspRef.current) {
-              const targetYtId = trackToPlay.podcastVideoId || trackToPlay.id;
-              lastTrackIdRef.current = targetYtId;
-              const shouldAuto = userIntendedPlayingRef.current || isPlayingRef.current;
-              if (initialVideoIdRef.current === targetYtId) {
-                if (shouldAuto) {
-                  lastYtLoadAtRef.current = Date.now();
-                  try {
-                    const st = event.target.getPlayerState?.();
-                    if (
-                      st !== window.YT?.PlayerState?.PLAYING &&
-                      st !== window.YT?.PlayerState?.BUFFERING &&
-                      typeof event.target.playVideo === 'function'
-                    ) {
-                      event.target.playVideo();
-                    }
-                  } catch {}
-                } else if (typeof event.target.pauseVideo === 'function') {
-                  try {
-                    event.target.pauseVideo();
-                  } catch {}
-                }
-              } else if (shouldAuto && typeof event.target.loadVideoById === 'function') {
-                lastYtLoadAtRef.current = Date.now();
-                event.target.loadVideoById({ videoId: targetYtId, startSeconds: 0 });
-              } else if (typeof event.target.cueVideoById === 'function') {
-                event.target.cueVideoById({ videoId: targetYtId, startSeconds: 0 });
-              }
-            }
-          },
-          onStateChange: (event: any) => {
-            if (shouldUseDirectDspRef.current) return;
-            const YTState = window.YT?.PlayerState;
-            if (!YTState) return;
-
-            if (event.data === YTState.PLAYING) {
-              clearAutoplayRetry();
-              setIsBufferingRef.current(false);
-              try {
-                if (!isMutedRef.current && typeof event.target?.unMute === 'function') {
-                  event.target.unMute();
-                }
-                if (typeof event.target?.setVolume === 'function') {
-                  event.target.setVolume(volumeRef.current);
-                }
-              } catch {}
-              onStateChangeCbRef.current(true);
-              startAudioHardwareKeepAlive();
-            } else if (event.data === YTState.BUFFERING) {
-              clearAutoplayRetry();
-              setIsBufferingRef.current(true);
-            } else if (event.data === YTState.CUED || event.data === YTState.UNSTARTED) {
-              if (userIntendedPlayingRef.current && typeof event.target?.playVideo === 'function') {
-                if (event.data === YTState.CUED) {
-                  try {
-                    if (!isMutedRef.current && typeof event.target?.unMute === 'function') {
-                      event.target.unMute();
-                    }
-                    event.target.playVideo();
-                  } catch {}
-                }
-                clearAutoplayRetry();
-                autoplayRetryTimerRef.current = setTimeout(() => {
-                  if (shouldUseDirectDspRef.current || !userIntendedPlayingRef.current) return;
-                  try {
-                    const st = event.target?.getPlayerState?.();
-                    if (
-                      st === YTState.CUED ||
-                      st === YTState.UNSTARTED ||
-                      st === YTState.PAUSED
-                    ) {
-                      if (!isMutedRef.current && typeof event.target?.unMute === 'function') {
-                        event.target.unMute();
-                      }
-                      event.target?.playVideo?.();
-                    }
-                  } catch {}
-                }, 380);
-              }
-            } else if (event.data === YTState.PAUSED) {
-              const isRecentLoad = Date.now() - lastYtLoadAtRef.current < 2200;
-              const isUnexpectedCoverPause =
-                playerModeRef.current === 'cover' && userIntendedPlayingRef.current;
-              const isBgPause =
-                bgPlaybackRef.current &&
-                userIntendedPlayingRef.current &&
-                (document.hidden || !document.hasFocus());
-              if (
-                userIntendedPlayingRef.current &&
-                (isRecentLoad || isUnexpectedCoverPause || isBgPause)
-              ) {
-                sendIframePlayCommand();
-                clearAutoplayRetry();
-                autoplayRetryTimerRef.current = setTimeout(() => {
-                  if (
-                    !shouldUseDirectDspRef.current &&
-                    userIntendedPlayingRef.current &&
-                    playerRef.current &&
-                    typeof playerRef.current.playVideo === 'function'
-                  ) {
-                    playerRef.current.playVideo();
-                  }
-                }, 140);
-                return;
-              }
-
-              setIsBufferingRef.current(false);
-              onStateChangeCbRef.current(false);
-              stopAudioHardwareKeepAlive();
-            } else if (event.data === YTState.ENDED) {
-              clearAutoplayRetry();
-              setIsBufferingRef.current(false);
-              onEndedCbRef.current();
-              if (!userIntendedPlayingRef.current) {
-                onStateChangeCbRef.current(false);
-                stopAudioHardwareKeepAlive();
-              }
-            }
-          },
-          onError: (event: any) => {
-            if (shouldUseDirectDspRef.current) return;
-            if (typeof navigator !== 'undefined' && !navigator.onLine) {
-              if (typeof onErrorCbRef.current === 'function') {
-                onErrorCbRef.current(event.data, 'オフライン中のため再生できません');
-              }
-              return;
-            }
-            const errCodes: Record<number, string> = {
-              2: '無効な動画パラメータ',
-              5: 'HTML5プレーヤーエラー',
-              100: '動画が見つかりません/非公開',
-              101: '埋め込み再生不許可',
-              150: '埋め込み再生不許可 (配信者制限)',
-            };
-            const errorMsg = errCodes[event.data] || `プレーヤーエラー (${event.data})`;
-            const errTrack = currentTrackRef.current;
-            api.recordErrorTelemetry({
-              videoId: errTrack?.id,
-              title: errTrack?.title,
-              error: errorMsg,
-            });
-            // Trigger automatic fallback bypass / next track skip
-            if (typeof onErrorCbRef.current === 'function') {
-              onErrorCbRef.current(event.data, errorMsg);
-            }
-          },
-        },
-      };
-      if (initialYtId) {
-        playerConfig.videoId = initialYtId;
-      }
-      playerRef.current = new window.YT.Player(mountEl, playerConfig);
-      // Set attributes without mutating createdIframe.src so YT API bridge remains intact
-      const createdIframe = ytContainerRef.current?.querySelector('iframe');
-      if (createdIframe) {
-        createdIframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-        createdIframe.setAttribute(
-          'allow',
-          'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
-        );
-        createdIframe.setAttribute('allowfullscreen', '');
-      }
-    } catch (e) {
-      console.error('[YouTubePlayer] Error creating YT.Player:', e);
-    }
-  };
-
-  // Web Audio API hardware session maintainer (strictly for YT.Player iframe mode only;
-  // Shared Offline / Local / Cached HTML5 <audio> holds iOS AVPlayer AudioSession directly)
-  const startAudioHardwareKeepAlive = () => {
-    try {
-      const nav = navigator as any;
-      if (nav?.audioSession && nav.audioSession.type !== 'playback') {
-        nav.audioSession.type = 'playback';
-      }
+      v.setAttribute('referrerpolicy', 'no-referrer');
+      a?.setAttribute('referrerpolicy', 'no-referrer');
     } catch {}
-    if (!backgroundPlaybackEnabled || shouldUseDirectDspRef.current) return;
-    try {
-      if (!audioCtxRef.current) {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        if (AudioCtx) {
-          audioCtxRef.current = new AudioCtx();
+
+    const tryNextVideoFallback = async () => {
+      if (shouldUseDirectDspRef.current) return;
+      const seqAtStart = videoLoadSeqRef.current;
+      const trackAtStart = currentTrackRef.current;
+      if (!trackAtStart) return;
+
+      const list = activeVideoListRef.current;
+      const nextIdx = activeVideoIdxRef.current + 1;
+      if (nextIdx < list.length) {
+        activeVideoIdxRef.current = nextIdx;
+        setSelectedVideoFormatIdx(nextIdx);
+        applyVideoFormat(list[nextIdx], v.currentTime || lastKnownTimeRef.current || -1);
+        return;
+      }
+
+      const res = videoResolvedRef.current;
+      if (
+        canPlayHlsStream() &&
+        res?.hlsManifestUrl &&
+        getAttachedMediaUrl(v) !== res.hlsManifestUrl
+      ) {
+        const hlsFmt: BridgeVideoTrack = {
+          url: res.hlsManifestUrl,
+          audioUrl: '',
+          label: '自動 (HLS)',
+          mimeType: 'application/vnd.apple.mpegurl',
+          height: 720,
+          hasAudio: true,
+          codecScore: 4,
+          clientKey: res.clientKey,
+          verified: true,
+          isHls: true,
+        };
+        activeVideoListRef.current = [hlsFmt];
+        activeVideoIdxRef.current = 0;
+        setVideoFormats([hlsFmt]);
+        setSelectedVideoFormatIdx(0);
+        applyVideoFormat(hlsFmt, v.currentTime || lastKnownTimeRef.current || -1);
+        return;
+      }
+
+      if (!videoForceRefreshedRef.current) {
+        videoForceRefreshedRef.current = true;
+        const targetYtId = trackAtStart.podcastVideoId || trackAtStart.id;
+        evictResolvedYtStream(targetYtId);
+        const fresh = await resolveDirectYtStreams(targetYtId, {
+          forceRefresh: true,
+          needVideo: true,
+        }).catch(() => null);
+        if (
+          videoLoadSeqRef.current !== seqAtStart ||
+          currentTrackRef.current?.id !== trackAtStart.id ||
+          shouldUseDirectDspRef.current
+        ) {
+          return;
+        }
+        if (fresh) {
+          setVideoResolved(fresh);
+          const freshList = fresh.combined.length > 0 ? fresh.combined : fresh.hqList;
+          if (freshList.length > 0) {
+            activeVideoListRef.current = freshList;
+            activeVideoIdxRef.current = 0;
+            setVideoFormats(freshList);
+            setSelectedVideoFormatIdx(0);
+            applyVideoFormat(freshList[0], v.currentTime || lastKnownTimeRef.current || -1);
+            return;
+          }
         }
       }
-      if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
-        audioCtxRef.current.resume().catch(() => {});
-      }
 
-      if (audioCtxRef.current && !oscillatorRef.current) {
-        const osc = audioCtxRef.current.createOscillator();
-        const gain = audioCtxRef.current.createGain();
-        osc.frequency.setValueAtTime(30, audioCtxRef.current.currentTime);
-        gain.gain.setValueAtTime(0.00001, audioCtxRef.current.currentTime); // Inaudible to human ear
-        osc.connect(gain);
-        gain.connect(audioCtxRef.current.destination);
-        osc.start();
-        oscillatorRef.current = osc;
+      if (
+        videoLoadSeqRef.current !== seqAtStart ||
+        currentTrackRef.current?.id !== trackAtStart.id ||
+        shouldUseDirectDspRef.current
+      ) {
+        return;
       }
+      setIsBufferingRef.current(false);
+      setVideoStatusMsg('動画ストリームの読み込みに失敗しました。再取得ボタンをお試しください。');
+      onErrorCbRef.current(5, '動画ストリームの読み込みに失敗しました');
+    };
 
-      if (keepAliveAudioRef.current && keepAliveAudioRef.current.paused) {
-        keepAliveAudioRef.current.play().catch(() => {});
-      }
-    } catch {
-      // ignore
-    }
-  };
+    const emitBuf = () => {
+      try {
+        const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+        if (dur <= 0 || !v.buffered || v.buffered.length === 0) return;
+        let maxEnd = 0;
+        for (let i = 0; i < v.buffered.length; i++) {
+          const end = v.buffered.end(i);
+          if (end > maxEnd) maxEnd = end;
+        }
+        setBufferedPercentRef.current(Math.max(0, Math.min(100, Math.round((maxEnd / dur) * 100))));
+      } catch {}
+    };
 
-  const stopAudioHardwareKeepAlive = () => {
-    try {
-      if (oscillatorRef.current) {
-        oscillatorRef.current.stop();
-        oscillatorRef.current.disconnect();
-        oscillatorRef.current = null;
+    const onTimeUpdate = () => {
+      if (shouldUseDirectDspRef.current) return;
+      const cur = v.currentTime || 0;
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : currentTrackRef.current?.durationSeconds || 0;
+      lastKnownTimeRef.current = cur;
+      onTimeUpdateCbRef.current(cur, dur);
+      emitBuf();
+
+      // Drift guard for paired adaptive audio track
+      if (activeSyncAudioUrlRef.current && a && a.src && !v.paused && Math.abs(a.currentTime - cur) > 0.35) {
+        try {
+          a.currentTime = cur;
+        } catch {}
       }
-      if (keepAliveAudioRef.current && !keepAliveAudioRef.current.paused) {
-        keepAliveAudioRef.current.pause();
+    };
+
+    const onPlay = () => {
+      if (shouldUseDirectDspRef.current) return;
+      setIsBufferingRef.current(false);
+      onStateChangeCbRef.current(true);
+      if (activeSyncAudioUrlRef.current && a && a.src) {
+        if (Math.abs(a.currentTime - v.currentTime) > 0.2) {
+          try {
+            a.currentTime = v.currentTime;
+          } catch {}
+        }
+        a.play().catch(() => {});
       }
-    } catch {
-      // ignore
-    }
-  };
+    };
+
+    const onPause = () => {
+      if (activeSyncAudioUrlRef.current && a && !a.paused) {
+        a.pause();
+      }
+      if (shouldUseDirectDspRef.current) return;
+      const isBgPause =
+        bgPlaybackRef.current &&
+        userIntendedPlayingRef.current &&
+        (document.hidden || !document.hasFocus());
+      if (isBgPause && Date.now() - videoLastLoadAtRef.current >= 300) {
+        v.play().catch(() => {});
+        return;
+      }
+      setIsBufferingRef.current(false);
+      if (!v.ended) {
+        onStateChangeCbRef.current(false);
+      }
+    };
+
+    const onSeeking = () => {
+      if (activeSyncAudioUrlRef.current && a && a.src) {
+        try {
+          a.currentTime = v.currentTime;
+        } catch {}
+      }
+    };
+
+    const onWaiting = () => {
+      if (shouldUseDirectDspRef.current) return;
+      setIsBufferingRef.current(true);
+      if (activeSyncAudioUrlRef.current && a && !a.paused) {
+        a.pause();
+      }
+    };
+
+    const onPlaying = () => {
+      if (shouldUseDirectDspRef.current) return;
+      setIsBufferingRef.current(false);
+      if (activeSyncAudioUrlRef.current && a && a.src && a.paused) {
+        try {
+          a.currentTime = v.currentTime;
+        } catch {}
+        a.play().catch(() => {});
+      }
+    };
+
+    const onRateChange = () => {
+      if (activeSyncAudioUrlRef.current && a) {
+        a.playbackRate = v.playbackRate;
+      }
+    };
+
+    const onVolumeChange = () => {
+      if (activeSyncAudioUrlRef.current && a) {
+        a.volume = v.volume;
+        a.muted = v.muted;
+      }
+    };
+
+    const onEnded = () => {
+      if (activeSyncAudioUrlRef.current && a) {
+        a.pause();
+      }
+      if (shouldUseDirectDspRef.current) return;
+      setIsBufferingRef.current(false);
+      onEndedCbRef.current();
+    };
+
+    const onVideoError = () => {
+      if (!getAttachedMediaUrl(v)) return;
+      tryNextVideoFallback();
+    };
+
+    const onSyncAudioError = () => {
+      if (!activeSyncAudioUrlRef.current || !getAttachedMediaUrl(a)) return;
+      tryNextVideoFallback();
+    };
+
+    tryNextVideoFallbackRef.current = tryNextVideoFallback;
+
+    v.addEventListener('timeupdate', onTimeUpdate);
+    v.addEventListener('progress', emitBuf);
+    v.addEventListener('play', onPlay);
+    v.addEventListener('pause', onPause);
+    v.addEventListener('seeking', onSeeking);
+    v.addEventListener('waiting', onWaiting);
+    v.addEventListener('stalled', onWaiting);
+    v.addEventListener('playing', onPlaying);
+    v.addEventListener('canplay', onPlaying);
+    v.addEventListener('ratechange', onRateChange);
+    v.addEventListener('volumechange', onVolumeChange);
+    v.addEventListener('ended', onEnded);
+    v.addEventListener('error', onVideoError);
+    a?.addEventListener('error', onSyncAudioError);
+
+    return () => {
+      tryNextVideoFallbackRef.current = null;
+      v.removeEventListener('timeupdate', onTimeUpdate);
+      v.removeEventListener('progress', emitBuf);
+      v.removeEventListener('play', onPlay);
+      v.removeEventListener('pause', onPause);
+      v.removeEventListener('seeking', onSeeking);
+      v.removeEventListener('waiting', onWaiting);
+      v.removeEventListener('stalled', onWaiting);
+      v.removeEventListener('playing', onPlaying);
+      v.removeEventListener('canplay', onPlaying);
+      v.removeEventListener('ratechange', onRateChange);
+      v.removeEventListener('volumechange', onVolumeChange);
+      v.removeEventListener('ended', onEnded);
+      v.removeEventListener('error', onVideoError);
+      a?.removeEventListener('error', onSyncAudioError);
+    };
+  }, [applyVideoFormat, userIntendedPlayingRef]);
 
   // Listen to visibilitychange and blur events to prevent background pause
   useEffect(() => {
     const handleBackgroundEvent = () => {
       if (backgroundPlaybackEnabled && userIntendedPlayingRef.current) {
         if (shouldUseDirectDspRef.current) {
-          stopAudioHardwareKeepAlive();
           const curEl = audioDspEngine.getCurrentElement();
           if (curEl && curEl.paused) {
             audioDspEngine.play();
           }
           return;
         }
-        sendIframePlayCommand();
-        if (playerRef.current && typeof playerRef.current.playVideo === 'function') {
-          playerRef.current.playVideo();
+        const v = videoElRef.current;
+        if (v && v.src && v.paused) {
+          v.play().catch(() => {});
         }
-
-        // Staggered recovery to defeat YouTube's 100ms delayed blur handler
-        [60, 180, 400, 1000].forEach((ms) => {
-          setTimeout(() => {
-            if (!shouldUseDirectDspRef.current && userIntendedPlayingRef.current && playerRef.current) {
-              sendIframePlayCommand();
-              playerRef.current.playVideo();
-            }
-          }, ms);
-        });
-
-        startAudioHardwareKeepAlive();
       }
     };
 
     document.addEventListener('visibilitychange', handleBackgroundEvent);
     window.addEventListener('blur', handleBackgroundEvent);
-
     return () => {
       document.removeEventListener('visibilitychange', handleBackgroundEvent);
       window.removeEventListener('blur', handleBackgroundEvent);
     };
   }, [backgroundPlaybackEnabled, userIntendedPlayingRef]);
 
-  // Sync track change to YouTube IFrame when NOT using direct Web Audio DSP
-  const lastTrackIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!currentTrack || !playerRef.current) return;
-    if (shouldUseDirectDsp) return;
-
-    const targetYtId = currentTrack.podcastVideoId || currentTrack.id;
-    const pendingSeek =
-      pendingYtSeekRef.current && pendingYtSeekRef.current.videoId === targetYtId
-        ? pendingYtSeekRef.current.sec
-        : 0;
-    if (pendingSeek > 0) pendingYtSeekRef.current = null;
-
-    if (lastTrackIdRef.current !== targetYtId || pendingSeek > 0) {
-      lastTrackIdRef.current = targetYtId;
-      const manualLoad = (window as any).__ytManualLoadAt as { videoId: string; ts: number } | undefined;
-      const alreadyLoadedSynchronously =
-        pendingSeek === 0 &&
-        manualLoad &&
-        manualLoad.videoId === targetYtId &&
-        Date.now() - manualLoad.ts < 800;
-
-      if (alreadyLoadedSynchronously && manualLoad) {
-        lastYtLoadAtRef.current = manualLoad.ts;
-      } else {
-        const shouldAuto = userIntendedPlayingRef.current || isPlayingRef.current;
-        if (shouldAuto && typeof playerRef.current.loadVideoById === 'function') {
-          try {
-            if (!isMutedRef.current && typeof playerRef.current.unMute === 'function') {
-              playerRef.current.unMute();
-            }
-            if (typeof playerRef.current.setVolume === 'function') {
-              playerRef.current.setVolume(volumeRef.current);
-            }
-          } catch {}
-          lastYtLoadAtRef.current = Date.now();
-          playerRef.current.loadVideoById({
-            videoId: targetYtId,
-            startSeconds: pendingSeek,
-          });
-        } else if (!shouldAuto && typeof playerRef.current.cueVideoById === 'function') {
-          playerRef.current.cueVideoById({
-            videoId: targetYtId,
-            startSeconds: pendingSeek,
-          });
-        }
-      }
-
-      // Watchdog: if browser/YouTube left track cued/unstarted right after transition, retry playVideo cleanly
-      if (autoplayRetryTimerRef.current) {
-        clearTimeout(autoplayRetryTimerRef.current);
-      }
-      autoplayRetryTimerRef.current = setTimeout(() => {
-        if (shouldUseDirectDspRef.current || !userIntendedPlayingRef.current) return;
-        const activeId = currentTrackRef.current?.podcastVideoId || currentTrackRef.current?.id;
-        if (activeId !== targetYtId) return;
-        try {
-          const st = playerRef.current?.getPlayerState?.();
-          const YTState = window.YT?.PlayerState;
-          if (
-            YTState &&
-            (st === YTState.CUED || st === YTState.UNSTARTED || st === YTState.PAUSED)
-          ) {
-            if (!isMutedRef.current && typeof playerRef.current.unMute === 'function') {
-              playerRef.current.unMute();
-            }
-            playerRef.current.playVideo?.();
-          }
-        } catch {}
-      }, 950);
-    }
-  }, [currentTrack, shouldUseDirectDsp]);
-
   // Sync play/pause state
   useEffect(() => {
     if (shouldUseDirectDsp) {
-      // Never run competing silent keep-alive audio when HTML5/DSP engine is active
-      stopAudioHardwareKeepAlive();
       if (isPlaying) {
         if (Date.now() - dspLastLoadAtRef.current >= 150) {
           audioDspEngine.play();
@@ -872,121 +1229,108 @@ export const YouTubePlayer: React.FC = () => {
       }
       return;
     }
-    if (!playerRef.current) return;
-    try {
-      const YTState = window.YT?.PlayerState;
-      const state = playerRef.current.getPlayerState ? playerRef.current.getPlayerState() : -1;
-      if (
-        isPlaying &&
-        state !== YTState?.PLAYING &&
-        state !== YTState?.BUFFERING &&
-        Date.now() - lastYtLoadAtRef.current >= 450 &&
-        typeof playerRef.current.playVideo === 'function'
-      ) {
-        if (!isMutedRef.current && typeof playerRef.current.unMute === 'function') {
-          playerRef.current.unMute();
-        }
-        playerRef.current.playVideo();
-      } else if (
-        !isPlaying &&
-        (state === YTState?.PLAYING || state === YTState?.BUFFERING) &&
-        typeof playerRef.current.pauseVideo === 'function'
-      ) {
-        playerRef.current.pauseVideo();
+
+    const v = videoElRef.current;
+    const a = syncAudioElRef.current;
+    if (!v || !getAttachedMediaUrl(v)) return;
+    if (isPlaying && v.paused && Date.now() - videoLastLoadAtRef.current >= 180) {
+      v.play().catch(() => {});
+      if (activeSyncAudioUrlRef.current && a && getAttachedMediaUrl(a) && a.paused) {
+        a.play().catch(() => {});
       }
-    } catch {
-      // ignore
+    } else if (!isPlaying && !v.paused) {
+      v.pause();
+      if (a && !a.paused) a.pause();
     }
   }, [isPlaying, shouldUseDirectDsp]);
 
   // Sync volume & mute
   useEffect(() => {
     audioDspEngine.setVolume(volume, isMuted);
-    if (!playerRef.current) return;
-    try {
-      if (typeof playerRef.current.setVolume === 'function') {
-        playerRef.current.setVolume(volume);
-      }
-      if (isMuted && typeof playerRef.current.mute === 'function') {
-        playerRef.current.mute();
-      } else if (!isMuted && typeof playerRef.current.unMute === 'function') {
-        playerRef.current.unMute();
-      }
-    } catch {
-      // ignore
+    const htmlVol = isMuted ? 0 : Math.max(0, Math.min(1, volume / 100));
+    if (videoElRef.current) {
+      videoElRef.current.volume = htmlVol;
+      videoElRef.current.muted = isMuted;
+    }
+    if (syncAudioElRef.current) {
+      syncAudioElRef.current.volume = htmlVol;
+      syncAudioElRef.current.muted = isMuted;
     }
   }, [volume, isMuted]);
 
-  // Progress update timer (for YT.Player mode only)
-  useEffect(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-
-    intervalRef.current = setInterval(() => {
-      if (shouldUseDirectDspRef.current) return;
-      if (playerRef.current && typeof playerRef.current.getCurrentTime === 'function') {
-        try {
-          const activeTrack = currentTrackRef.current;
-          const expectedYtId = activeTrack ? activeTrack.podcastVideoId || activeTrack.id : null;
-          const loadedYtId = playerRef.current.getVideoData?.()?.video_id;
-          if (expectedYtId && loadedYtId && loadedYtId !== expectedYtId) {
-            return;
-          }
-          const current = playerRef.current.getCurrentTime() || 0;
-          const total = playerRef.current.getDuration() || 0;
-          // Ignore stale trailing timestamp from the previous track immediately after loadVideoById
-          if (Date.now() - lastYtLoadAtRef.current < 1200 && current > 5) {
-            return;
-          }
-          if (typeof playerRef.current.getVideoLoadedFraction === 'function') {
-            const frac = Number(playerRef.current.getVideoLoadedFraction()) || 0;
-            const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
-            if (Math.abs(pct - lastYtBufferedPctRef.current) >= 2) {
-              lastYtBufferedPctRef.current = pct;
-              setBufferedPercentRef.current(pct);
-            }
-          }
-          lastKnownTimeRef.current = current;
-          onPlayerTimeUpdate(current, total);
-        } catch {
-          // ignore
-        }
-      }
-    }, 80);
-
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [onPlayerTimeUpdate]);
-
   // Expose active audio element reference for compatibility
   useEffect(() => {
-    (window as any).__localAudio = audioDspEngine.getCurrentElement();
+    (window as any).__localAudio = shouldUseDirectDsp
+      ? audioDspEngine.getCurrentElement()
+      : syncAudioElRef.current || videoElRef.current;
     return () => {
       (window as any).__localAudio = null;
     };
   }, [currentTrack?.id, shouldUseDirectDsp]);
 
+  const handleSwitchVideoMode = (mode: 'normal' | 'hq') => {
+    const res = videoResolvedRef.current;
+    if (!res) return;
+    const list = mode === 'hq' ? res.hqList : res.combined;
+    if (!list || list.length === 0) {
+      showToastRef.current(
+        mode === 'hq' ? '高画質ストリームが利用できない動画です' : '通常ストリームが利用できない動画です',
+        'info',
+        2000
+      );
+      return;
+    }
+    setVideoStreamMode(mode);
+    activeVideoListRef.current = list;
+    activeVideoIdxRef.current = 0;
+    setVideoFormats(list);
+    setSelectedVideoFormatIdx(0);
+    const curSec = videoElRef.current?.currentTime || lastKnownTimeRef.current || 0;
+    applyVideoFormat(list[0], curSec);
+  };
+
+  const handleSelectVideoFormat = (idx: number) => {
+    const list = activeVideoListRef.current;
+    if (!list[idx]) return;
+    activeVideoIdxRef.current = idx;
+    setSelectedVideoFormatIdx(idx);
+    const curSec = videoElRef.current?.currentTime || lastKnownTimeRef.current || 0;
+    applyVideoFormat(list[idx], curSec);
+  };
+
+  const handleReloadVideoStream = () => {
+    if (!currentTrack) return;
+    const targetYtId = currentTrack.podcastVideoId || currentTrack.id;
+    const curSec = videoElRef.current?.currentTime || lastKnownTimeRef.current || 0;
+    evictResolvedYtStream(targetYtId);
+    setVideoStatusMsg('');
+    setIsBufferingRef.current(true);
+    resolveDirectYtStreams(targetYtId, { forceRefresh: true, needVideo: true })
+      .then((fresh) => {
+        if (!fresh || currentTrackRef.current?.id !== currentTrack.id) return;
+        setVideoResolved(fresh);
+        const list =
+          videoStreamModeRef.current === 'hq' && fresh.hqList.length > 0
+            ? fresh.hqList
+            : fresh.combined.length > 0
+            ? fresh.combined
+            : fresh.hqList;
+        activeVideoListRef.current = list;
+        activeVideoIdxRef.current = 0;
+        setVideoFormats(list);
+        setSelectedVideoFormatIdx(0);
+        if (list[0]) {
+          applyVideoFormat(list[0], curSec);
+        }
+      })
+      .catch(() => {
+        setIsBufferingRef.current(false);
+        setVideoStatusMsg('ストリームの再取得に失敗しました。');
+      });
+  };
+
   return (
     <>
-      {/* Hidden native HTML5 audio keep-alive element */}
-      <audio
-        ref={keepAliveAudioRef}
-        src={SILENT_AUDIO_LOOP}
-        loop
-        playsInline
-        preload="auto"
-        className="hidden pointer-events-none"
-      />
-
-      {/*
-        The YouTube player container:
-        - When in video mode with 'theater' layout: full screen/ambient theater overlay.
-        - When in video mode with 'pip' layout: docked floating PiP 16:9 view at bottom right.
-        - When in cover mode: placed at fixed bottom-4 right-4 with 10px by 10px dimensions
-          inside the viewport so Chrome/Safari never flags it as "detached" or "unrenderable",
-          allowing the audio thread to remain active in background tabs.
-        Crucial: #yt-player-target stays inside the same DOM container tree so iframe NEVER unmounts!
-      */}
       <div
         ref={containerRef}
         className={`transition-all duration-300 ${
@@ -994,7 +1338,7 @@ export const YouTubePlayer: React.FC = () => {
             ? videoLayout === 'theater'
               ? 'fixed inset-0 z-50 bg-black/95 backdrop-blur-xl flex flex-col justify-between p-3 sm:p-6 overflow-hidden animate-in fade-in duration-200'
               : 'fixed bottom-24 right-4 sm:right-6 z-40 w-80 sm:w-96 aspect-video bg-black rounded-2xl overflow-hidden shadow-2xl border border-neutral-700/80 ring-1 ring-white/10 group animate-in slide-in-from-bottom-4 duration-200'
-            : 'fixed bottom-4 right-4 w-48 h-28 overflow-hidden pointer-events-none opacity-[0.015] z-0'
+            : 'fixed -bottom-40 -right-40 w-px h-px overflow-hidden pointer-events-none opacity-0 -z-10'
         }`}
       >
         {/* Theater View: Top Cinema Header */}
@@ -1003,25 +1347,9 @@ export const YouTubePlayer: React.FC = () => {
             <div className="flex items-center gap-3 min-w-0">
               <span className="px-2.5 py-1 rounded-full bg-red-600/25 border border-red-500/40 text-red-400 text-xs font-bold flex items-center gap-1.5 shrink-0 shadow-sm shadow-red-950/50">
                 <Tv className="w-3.5 h-3.5 text-red-500" />
-                <span>YouTube 公式MVシアター</span>
+                <span>公式MVシアター</span>
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
               </span>
-              <button
-                type="button"
-                onClick={handleCopyNocookieEmbed}
-                disabled={!currentTrack}
-                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-neutral-900 hover:bg-neutral-800 border border-red-900/50 text-[10px] font-mono text-neutral-200 hover:text-white shrink-0 cursor-pointer transition-colors disabled:opacity-40"
-                title="youtube-nocookie.com 埋め込みHTMLをコピー"
-              >
-                {copiedEmbed ? (
-                  <Check className="w-3 h-3 text-red-500" />
-                ) : (
-                  <ShieldCheck className="w-3 h-3 text-red-500" />
-                )}
-                <span className="sm:hidden">{copiedEmbed ? 'コピー完了' : 'nocookie'}</span>
-                <span className="hidden sm:inline">{copiedEmbed ? 'nocookieコピー完了' : 'youtube-nocookie.com'}</span>
-                {!copiedEmbed && <Copy className="w-2.5 h-2.5 opacity-60" />}
-              </button>
               <div className="min-w-0">
                 <h3 className="text-white font-extrabold text-sm sm:text-base truncate drop-shadow-md">
                   {currentTrack ? currentTrack.title : 'MVシアター'}
@@ -1091,7 +1419,6 @@ export const YouTubePlayer: React.FC = () => {
               : 'w-full h-full relative'
           }`}
         >
-          {/* Ambient red & black backlight in theater mode */}
           {playerMode === 'video' && videoLayout === 'theater' && (
             <div className="absolute -inset-2 bg-gradient-to-r from-red-700/25 via-red-950/20 to-black rounded-3xl blur-2xl -z-10 pointer-events-none" />
           )}
@@ -1103,10 +1430,30 @@ export const YouTubePlayer: React.FC = () => {
                 : 'w-full h-full relative'
             }`}
           >
-            {/* 1. Permanent player mount - ISOLATED from React Virtual DOM */}
-            <div className="absolute inset-0 z-0 overflow-hidden">
-              <div ref={ytContainerRef} className="w-full h-full" />
+            {/* 1. Direct Stream HTML5 Video + Synced Audio Elements */}
+            <div className="absolute inset-0 z-0 overflow-hidden bg-black flex items-center justify-center">
+              <video
+                ref={videoElRef}
+                controls={playerMode === 'video'}
+                playsInline
+                poster={currentTrack?.thumbnail || undefined}
+                className="w-full h-full object-contain bg-black"
+              />
+              <audio ref={syncAudioElRef} className="hidden" />
             </div>
+
+            {videoStatusMsg && playerMode === 'video' && (
+              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg bg-black/85 border border-red-500/40 text-xs text-red-300 flex items-center gap-2 pointer-events-auto">
+                <span>{videoStatusMsg}</span>
+                <button
+                  type="button"
+                  onClick={handleReloadVideoStream}
+                  className="px-2 py-0.5 rounded bg-red-600 text-white font-semibold cursor-pointer"
+                >
+                  再取得
+                </button>
+              </div>
+            )}
 
             {/* 2. Floating PiP Top Hover Controls */}
             {playerMode === 'video' && videoLayout === 'pip' && currentTrack && (
@@ -1118,18 +1465,6 @@ export const YouTubePlayer: React.FC = () => {
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleCopyNocookieEmbed}
-                    className="text-neutral-300 hover:text-white p-1 rounded hover:bg-white/10 transition-colors cursor-pointer"
-                    title="youtube-nocookie.com 埋め込みHTMLをコピー"
-                  >
-                    {copiedEmbed ? (
-                      <Check className="w-3.5 h-3.5 text-red-500" />
-                    ) : (
-                      <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
-                    )}
-                  </button>
                   <button
                     type="button"
                     onClick={() => setVideoLayout('theater')}
@@ -1156,7 +1491,7 @@ export const YouTubePlayer: React.FC = () => {
                 <Tv className="w-12 h-12 text-red-500 mb-3 animate-pulse" />
                 <h4 className="text-lg font-bold mb-1">公式MVシアター</h4>
                 <p className="text-xs text-neutral-400 max-w-md mb-4">
-                  youtube-nocookie.com 埋め込み再生
+                  ダイレクトストリーム再生
                 </p>
                 <button
                   type="button"
@@ -1199,7 +1534,7 @@ export const YouTubePlayer: React.FC = () => {
             </div>
 
             {/* Quick Playback Bar */}
-            <div className="flex items-center justify-between text-xs text-neutral-400 gap-4">
+            <div className="flex items-center justify-between text-xs text-neutral-400 gap-2 sm:gap-4 flex-wrap">
               <div className="flex items-center gap-3">
                 <button
                   type="button"
@@ -1225,12 +1560,61 @@ export const YouTubePlayer: React.FC = () => {
                 >
                   <SkipForward className="w-4 h-4" />
                 </button>
-                <span className="font-mono text-neutral-300">
+                <span className="font-mono text-neutral-300 tabular-nums">
                   {formatSeconds(progress)} / {formatSeconds(duration)}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2 sm:gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* Direct Stream Mode & Quality Picker */}
+                <div className="flex items-center gap-1 bg-neutral-900 border border-neutral-800 rounded-lg p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchVideoMode('normal')}
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                      videoStreamMode === 'normal'
+                        ? 'bg-red-600 text-white'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    通常
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchVideoMode('hq')}
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                      videoStreamMode === 'hq'
+                        ? 'bg-red-600 text-white'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    高画質
+                  </button>
+                  {videoFormats.length > 0 && (
+                    <select
+                      aria-label="動画画質"
+                      value={selectedVideoFormatIdx}
+                      onChange={(e) => handleSelectVideoFormat(Number(e.target.value))}
+                      className="bg-transparent text-[11px] text-neutral-200 px-1.5 py-0.5 outline-none cursor-pointer"
+                    >
+                      {videoFormats.map((f, idx) => (
+                        <option key={`${f.label}-${idx}`} value={idx} className="bg-neutral-900 text-white">
+                          {f.label}
+                          {f.audioUrl ? ' (映像+音声)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleReloadVideoStream}
+                    className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                    title="ストリーム再取得"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={toggleDigestMode}
@@ -1246,21 +1630,7 @@ export const YouTubePlayer: React.FC = () => {
                     {digestMode ? `${digestRemainingSec}s` : 'ダイジェスト'}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={handleCopyNocookieEmbed}
-                  className="px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white flex items-center gap-1.5 border border-red-900/50 transition-colors cursor-pointer"
-                  title="youtube-nocookie.com 埋め込みHTMLをコピー"
-                >
-                  {copiedEmbed ? (
-                    <Check className="w-3.5 h-3.5 text-red-500" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5 text-red-500" />
-                  )}
-                  <span className="text-[11px] font-mono">
-                    {copiedEmbed ? 'コピー完了' : 'nocookie埋め込み'}
-                  </span>
-                </button>
+
                 <button
                   type="button"
                   onClick={() => setLyricsOpen(true)}

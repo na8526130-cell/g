@@ -1,4 +1,10 @@
 import { AudioQualityMode, AudioStreamMetadata, DEFAULT_EQ_BANDS, EqualizerBands, SpatialAudioPreset } from '../types/music';
+import {
+  attachMediaSourceUrl,
+  detachHlsFromElement,
+  getAttachedMediaUrl,
+  isHlsStreamUrl,
+} from '../utils/hlsAttach';
 
 /**
  * Genuine Dual-Deck Web Audio API DSP Engine for zero-music:
@@ -33,6 +39,8 @@ export interface DjDeckSnapshot {
 class AudioDspEngine {
   private ctx: AudioContext | null = null;
   private nativeEl: HTMLAudioElement | null = null;
+  private nativeFadeEl: HTMLAudioElement | null = null;
+  private nativeFadeAnimFrame: number | null = null;
   private nativeTrackId: string | null = null;
   private usingNativeMode = true;
   private isMigratingMode = false;
@@ -126,15 +134,17 @@ class AudioDspEngine {
     } catch {}
   }
 
-  private needsDspGraph(crossfadeSec = 0): boolean {
+  public isDspGraphRequired(_crossfadeSec = 0): boolean {
+    return this.needsDspGraph();
+  }
+
+  private needsDspGraph(_crossfadeSec = 0): boolean {
     if (this.djMixerActive) return true;
     if (this.vocalLevel < 100) return true;
     if (this.spatialPreset !== 'off') return true;
     if (this.audioQuality === 'lossless' || this.audioQuality === 'hires') return true;
     if (this.loudnessNormalize) return true;
     if (Object.values(this.eqBands).some((g) => Math.abs(g) > 0.05)) return true;
-    const isHidden = typeof document !== 'undefined' && document.hidden;
-    if (crossfadeSec > 0.3 && !isHidden) return true;
     return false;
   }
 
@@ -300,6 +310,7 @@ class AudioDspEngine {
     if (!this.nativeEl) {
       const a = document.createElement('audio');
       a.id = 'zero-native-audio';
+      a.setAttribute('referrerpolicy', 'no-referrer');
       a.setAttribute('playsinline', '');
       a.setAttribute('webkit-playsinline', '');
       a.setAttribute('x-webkit-airplay', 'allow');
@@ -309,23 +320,27 @@ class AudioDspEngine {
 
       a.addEventListener('timeupdate', () => {
         if (this.primingNative || this.isMigratingMode || !this.usingNativeMode) return;
-        this.emitBuffering(false);
         const trackId = this.nativeTrackId || '';
+        if (!trackId || !getAttachedMediaUrl(a)) return;
+        this.emitBuffering(false);
         const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
         this.timeUpdateListeners.forEach((cb) => cb(a.currentTime || 0, dur, trackId));
         this.emitBufferedProgress(a);
       });
       a.addEventListener('progress', () => {
         if (this.primingNative || this.isMigratingMode || !this.usingNativeMode) return;
+        if (!this.nativeTrackId || !getAttachedMediaUrl(a)) return;
         this.emitBufferedProgress(a);
       });
       a.addEventListener('waiting', () => {
         if (this.primingNative || this.isMigratingMode || !this.usingNativeMode) return;
+        if (!this.nativeTrackId || !getAttachedMediaUrl(a)) return;
         this.emitBuffering(true);
         this.scheduleStallRecovery(a);
       });
       a.addEventListener('stalled', () => {
         if (this.primingNative || this.isMigratingMode || !this.usingNativeMode) return;
+        if (!this.nativeTrackId || !getAttachedMediaUrl(a)) return;
         this.emitBuffering(true);
         this.scheduleStallRecovery(a);
       });
@@ -339,28 +354,30 @@ class AudioDspEngine {
       });
       a.addEventListener('ended', () => {
         if (this.primingNative || this.isMigratingMode || !this.usingNativeMode) return;
-        this.emitBuffering(false);
         const trackId = this.nativeTrackId || '';
+        if (!trackId || !getAttachedMediaUrl(a)) return;
+        this.emitBuffering(false);
         this.endedListeners.forEach((cb) => cb(trackId));
       });
       a.addEventListener('play', () => {
         if (this.primingNative) return;
         this.primedNative = true;
         this.setPlaybackAudioSession();
-        if (this.isMigratingMode || !this.usingNativeMode) return;
+        if (this.isMigratingMode || !this.usingNativeMode || !this.nativeTrackId) return;
         this.stateListeners.forEach((cb) => cb(true));
       });
       a.addEventListener('pause', () => {
         if (this.primingNative || this.isMigratingMode || !this.usingNativeMode) return;
         this.emitBuffering(false);
-        if (!a.ended) {
+        if (!a.ended && this.nativeTrackId) {
           this.stateListeners.forEach((cb) => cb(false));
         }
       });
       a.addEventListener('error', () => {
         if (this.primingNative || this.isMigratingMode || !this.usingNativeMode) return;
-        this.emitBuffering(false);
         const trackId = this.nativeTrackId || '';
+        if (!trackId || !getAttachedMediaUrl(a)) return;
+        this.emitBuffering(false);
         this.errorListeners.forEach((cb) => cb(trackId, a.error?.message || 'Audio element error'));
       });
 
@@ -369,12 +386,44 @@ class AudioDspEngine {
     return this.nativeEl;
   }
 
+  private ensureNativeFadeElement(): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.nativeFadeEl) {
+      const a = document.createElement('audio');
+      a.id = 'zero-native-fade-audio';
+      a.setAttribute('referrerpolicy', 'no-referrer');
+      a.setAttribute('playsinline', '');
+      a.setAttribute('webkit-playsinline', '');
+      a.preload = 'auto';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      this.nativeFadeEl = a;
+    }
+    return this.nativeFadeEl;
+  }
+
+  private stopNativeFadeOut() {
+    if (this.nativeFadeAnimFrame) {
+      cancelAnimationFrame(this.nativeFadeAnimFrame);
+      this.nativeFadeAnimFrame = null;
+    }
+    if (this.nativeFadeEl) {
+      try {
+        this.nativeFadeEl.pause();
+        detachHlsFromElement(this.nativeFadeEl);
+        this.nativeFadeEl.removeAttribute('src');
+        this.nativeFadeEl.load();
+      } catch {}
+    }
+  }
+
   private ensureDecks() {
     if (typeof window === 'undefined') return null;
     if (!this.decks) {
       const makeAudio = (id: string): HTMLAudioElement => {
         const a = document.createElement('audio');
         a.id = id;
+        a.setAttribute('referrerpolicy', 'no-referrer');
         a.setAttribute('playsinline', '');
         a.setAttribute('webkit-playsinline', '');
         a.preload = 'auto';
@@ -393,28 +442,29 @@ class AudioDspEngine {
             return;
           }
           if (this.usingNativeMode || this.activeDeckIdx !== deckIdx) return;
-          this.emitBuffering(false);
           const trackId = this.decks?.[deckIdx].currentTrackId || '';
+          if (!trackId || !getAttachedMediaUrl(el)) return;
+          this.emitBuffering(false);
           const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
           this.timeUpdateListeners.forEach((cb) => cb(el.currentTime || 0, dur, trackId));
           this.emitBufferedProgress(el);
         });
         el.addEventListener('progress', () => {
           if (this.primingDecks.has(deckIdx) || this.isMigratingMode) return;
-          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx) {
+          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx && this.decks?.[deckIdx].currentTrackId && getAttachedMediaUrl(el)) {
             this.emitBufferedProgress(el);
           }
         });
         el.addEventListener('waiting', () => {
           if (this.primingDecks.has(deckIdx) || this.isMigratingMode) return;
-          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx) {
+          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx && this.decks?.[deckIdx].currentTrackId && getAttachedMediaUrl(el)) {
             this.emitBuffering(true);
             this.scheduleStallRecovery(el);
           }
         });
         el.addEventListener('stalled', () => {
           if (this.primingDecks.has(deckIdx) || this.isMigratingMode) return;
-          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx) {
+          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx && this.decks?.[deckIdx].currentTrackId && getAttachedMediaUrl(el)) {
             this.emitBuffering(true);
             this.scheduleStallRecovery(el);
           }
@@ -438,8 +488,9 @@ class AudioDspEngine {
             return;
           }
           if (this.usingNativeMode || this.activeDeckIdx !== deckIdx) return;
-          this.emitBuffering(false);
           const trackId = this.decks?.[deckIdx].currentTrackId || '';
+          if (!trackId || !getAttachedMediaUrl(el)) return;
+          this.emitBuffering(false);
           this.endedListeners.forEach((cb) => cb(trackId));
         });
         el.addEventListener('play', () => {
@@ -450,7 +501,7 @@ class AudioDspEngine {
             this.notifyDjListeners();
             return;
           }
-          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx) {
+          if (!this.usingNativeMode && this.activeDeckIdx === deckIdx && this.decks?.[deckIdx].currentTrackId) {
             this.stateListeners.forEach((cb) => cb(true));
           }
         });
@@ -464,7 +515,7 @@ class AudioDspEngine {
             this.emitBuffering(false);
           }
           // Ignore natural end-of-stream pause so 'ended' triggers seamless auto-advance without pause flicker
-          if (!this.usingNativeMode && !el.ended && this.activeDeckIdx === deckIdx && !this.isCrossfading) {
+          if (!this.usingNativeMode && !el.ended && this.activeDeckIdx === deckIdx && !this.isCrossfading && this.decks?.[deckIdx].currentTrackId) {
             this.stateListeners.forEach((cb) => cb(false));
           }
         });
@@ -479,8 +530,9 @@ class AudioDspEngine {
             return;
           }
           if (this.usingNativeMode || this.activeDeckIdx !== deckIdx) return;
-          this.emitBuffering(false);
           const trackId = this.decks?.[deckIdx].currentTrackId || '';
+          if (!trackId || !getAttachedMediaUrl(el)) return;
+          this.emitBuffering(false);
           this.errorListeners.forEach((cb) => cb(trackId, el.error?.message || 'Audio element error'));
         });
       };
@@ -933,7 +985,7 @@ class AudioDspEngine {
     const currentTrackId = this.usingNativeMode
       ? this.nativeTrackId
       : this.decks?.[this.activeDeckIdx].currentTrackId || null;
-    const currentSrc = currentEl?.src || '';
+    const currentSrc = getAttachedMediaUrl(currentEl);
     const wasPlaying = Boolean(currentEl && !currentEl.paused);
     const resumeSec = currentEl && Number.isFinite(currentEl.currentTime) ? currentEl.currentTime : 0;
 
@@ -1057,7 +1109,7 @@ class AudioDspEngine {
     return this.decks ? this.decks[this.activeDeckIdx].el : null;
   }
 
-  private applyCrossOriginForSrc(el: HTMLAudioElement, src: string) {
+  private applyCrossOriginForSrc(el: HTMLAudioElement, src: string, requireCors = true) {
     try {
       const isDirectLocal =
         !src ||
@@ -1065,7 +1117,7 @@ class AudioDspEngine {
         src.startsWith('data:') ||
         src.startsWith('/') ||
         (typeof window !== 'undefined' && src.startsWith(window.location.origin));
-      if (isDirectLocal) {
+      if (!requireCors || isDirectLocal) {
         el.removeAttribute('crossorigin');
       } else {
         el.crossOrigin = 'anonymous';
@@ -1083,7 +1135,7 @@ class AudioDspEngine {
   }) {
     this.setPlaybackAudioSession();
 
-    // Pure native HTML5 <audio> path (bypasses AudioContext so iOS AVPlayer plays seamlessly with screen locked / backgrounded)
+    // Pure native HTML5 <audio> path (bypasses AudioContext/crossOrigin so direct streams + iOS AVPlayer work cleanly)
     if (!this.needsDspGraph(params.crossfadeSec || 0)) {
       const nativeEl = this.ensureNativeElement();
       if (!nativeEl) return;
@@ -1095,20 +1147,82 @@ class AudioDspEngine {
         if (!d.el.paused) d.el.pause();
       });
 
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      const oldNativeUrl = getAttachedMediaUrl(nativeEl);
+      const shouldNativeCrossfade =
+        Boolean(params.crossfadeSec && params.crossfadeSec > 0.3) &&
+        !isHidden &&
+        Boolean(this.nativeTrackId && this.nativeTrackId !== params.trackId) &&
+        Boolean(oldNativeUrl && !isHlsStreamUrl(oldNativeUrl) && !nativeEl.paused && !nativeEl.error) &&
+        params.autoplay !== false;
+
+      this.stopNativeFadeOut();
+      if (shouldNativeCrossfade) {
+        const fadeOutEl = this.ensureNativeFadeElement();
+        if (fadeOutEl) {
+          try {
+            const oldSrc = oldNativeUrl;
+            const oldTime = nativeEl.currentTime || 0;
+            const targetVol = this.isMuted ? 0 : Math.max(0, Math.min(1, this.masterVolume / 100));
+            fadeOutEl.muted = this.isMuted;
+            fadeOutEl.volume = targetVol;
+            fadeOutEl.playbackRate = nativeEl.playbackRate || this.playbackRate;
+            attachMediaSourceUrl(fadeOutEl, oldSrc, { requireCors: false });
+            const seekOld = () => {
+              try {
+                if (oldTime > 0.1) fadeOutEl.currentTime = oldTime;
+              } catch {}
+            };
+            if (fadeOutEl.readyState >= 1) seekOld();
+            else fadeOutEl.addEventListener('loadedmetadata', seekOld, { once: true });
+            fadeOutEl.play().catch(() => {});
+
+            const fadeMs = Math.min(8000, Math.max(600, (params.crossfadeSec || 3) * 1000));
+            const startTs = performance.now();
+            const tickNativeFade = (nowTs: number) => {
+              const p = Math.min(1, (nowTs - startTs) / fadeMs);
+              const vol = this.isMuted ? 0 : Math.max(0, Math.min(1, this.masterVolume / 100));
+              try {
+                fadeOutEl.volume = vol * Math.cos(p * Math.PI * 0.5);
+                nativeEl.volume = vol * Math.sin(p * Math.PI * 0.5);
+              } catch {}
+              if (p < 1) {
+                this.nativeFadeAnimFrame = requestAnimationFrame(tickNativeFade);
+              } else {
+                this.stopNativeFadeOut();
+                try {
+                  nativeEl.volume = this.isMuted ? 0 : Math.max(0, Math.min(1, this.masterVolume / 100));
+                } catch {}
+              }
+            };
+            this.nativeFadeAnimFrame = requestAnimationFrame(tickNativeFade);
+          } catch {
+            this.stopNativeFadeOut();
+          }
+        }
+      }
+
       this.primingNative = false;
+      nativeEl.setAttribute('referrerpolicy', 'no-referrer');
       nativeEl.muted = this.isMuted;
-      nativeEl.volume = this.isMuted ? 0 : this.masterVolume / 100;
+      nativeEl.volume = shouldNativeCrossfade ? 0 : this.isMuted ? 0 : this.masterVolume / 100;
 
       const isSameTrack =
         this.nativeTrackId === params.trackId &&
-        nativeEl.src === params.src &&
+        getAttachedMediaUrl(nativeEl) === params.src &&
         !nativeEl.error &&
         nativeEl.readyState > 0;
       this.nativeTrackId = params.trackId;
       if (!isSameTrack) {
-        this.applyCrossOriginForSrc(nativeEl, params.src);
-        nativeEl.src = params.src;
-        nativeEl.load();
+        attachMediaSourceUrl(nativeEl, params.src, {
+          requireCors: false,
+          onHlsFatalError: (err) => {
+            if (this.nativeTrackId === params.trackId && !this.isMigratingMode && this.usingNativeMode) {
+              this.emitBuffering(false);
+              this.errorListeners.forEach((cb) => cb(params.trackId, err));
+            }
+          },
+        });
       }
       nativeEl.playbackRate = this.playbackRate;
       if (typeof params.startSec === 'number' && params.startSec > 0 && (!isSameTrack || Math.abs(nativeEl.currentTime - params.startSec) > 0.6)) {
@@ -1130,6 +1244,8 @@ class AudioDspEngine {
 
       if (params.autoplay !== false) {
         await nativeEl.play().catch((e) => {
+          this.stopNativeFadeOut();
+          nativeEl.volume = this.isMuted ? 0 : this.masterVolume / 100;
           if (e?.name === 'AbortError') return;
           if (e?.name === 'NotAllowedError') {
             this.stateListeners.forEach((cb) => cb(false));
@@ -1138,12 +1254,14 @@ class AudioDspEngine {
           this.errorListeners.forEach((cb) => cb(params.trackId, e?.message || 'Play blocked'));
         });
       } else {
+        this.stopNativeFadeOut();
         nativeEl.pause();
       }
       return;
     }
 
-    // Web Audio API DSP graph path (Vocal control / Spatial / Lossless-HiRes / Crossfade / DJ Mixer)
+    // Web Audio API DSP graph path (Vocal control / Spatial / Lossless-HiRes / Loudness / EQ / DJ Mixer)
+    this.stopNativeFadeOut();
     this.usingNativeMode = false;
     if (this.nativeEl && !this.nativeEl.paused) {
       this.nativeEl.pause();
@@ -1175,10 +1293,17 @@ class AudioDspEngine {
       this.primingDecks.delete(nextIdx);
       nextDeck.el.muted = false;
       nextDeck.currentTrackId = params.trackId;
-      if (nextDeck.el.src !== params.src || nextDeck.el.error) {
-        this.applyCrossOriginForSrc(nextDeck.el, params.src);
-        nextDeck.el.src = params.src;
-        nextDeck.el.load();
+      if (getAttachedMediaUrl(nextDeck.el) !== params.src || nextDeck.el.error) {
+        attachMediaSourceUrl(nextDeck.el, params.src, {
+          requireCors: true,
+          onHlsFatalError: (err) => {
+            if (nextDeck.currentTrackId === params.trackId && !this.isMigratingMode && !this.usingNativeMode) {
+              this.isCrossfading = false;
+              this.emitBuffering(false);
+              this.errorListeners.forEach((cb) => cb(params.trackId, err));
+            }
+          },
+        });
       }
       nextDeck.el.playbackRate = this.playbackRate;
       if (typeof params.startSec === 'number' && params.startSec > 0) {
@@ -1202,15 +1327,27 @@ class AudioDspEngine {
         nextDeck.deckGain.gain.setValueAtTime(0, this.ctx.currentTime);
       }
       let nextPlayBlocked = false;
+      let nextPlayError: any = null;
       if (params.autoplay !== false) {
         if (this.ctx && this.ctx.state === 'suspended') {
           this.ctx.resume().catch(() => {});
         }
         await nextDeck.el.play().catch((e) => {
+          if (e?.name === 'AbortError') return;
           if (e?.name === 'NotAllowedError') {
             nextPlayBlocked = true;
+          } else {
+            nextPlayError = e;
           }
         });
+      }
+
+      if (nextPlayError) {
+        this.isCrossfading = false;
+        nextDeck.el.pause();
+        prevDeck.el.pause();
+        this.errorListeners.forEach((cb) => cb(params.trackId, nextPlayError?.message || 'Audio play error'));
+        return;
       }
 
       if (nextPlayBlocked) {
@@ -1283,14 +1420,20 @@ class AudioDspEngine {
 
     const isSameTrack =
       activeDeck.currentTrackId === params.trackId &&
-      activeDeck.el.src === params.src &&
+      getAttachedMediaUrl(activeDeck.el) === params.src &&
       !activeDeck.el.error &&
       activeDeck.el.readyState > 0;
     activeDeck.currentTrackId = params.trackId;
     if (!isSameTrack) {
-      this.applyCrossOriginForSrc(activeDeck.el, params.src);
-      activeDeck.el.src = params.src;
-      activeDeck.el.load();
+      attachMediaSourceUrl(activeDeck.el, params.src, {
+        requireCors: true,
+        onHlsFatalError: (err) => {
+          if (activeDeck.currentTrackId === params.trackId && !this.isMigratingMode && !this.usingNativeMode) {
+            this.emitBuffering(false);
+            this.errorListeners.forEach((cb) => cb(params.trackId, err));
+          }
+        },
+      });
     }
     activeDeck.el.playbackRate = this.playbackRate;
     if (typeof params.startSec === 'number' && params.startSec > 0 && !isSameTrack) {
@@ -1331,7 +1474,7 @@ class AudioDspEngine {
     this.setPlaybackAudioSession();
     if (this.usingNativeMode && !this.djMixerActive) {
       const nativeEl = this.ensureNativeElement();
-      if (nativeEl && nativeEl.paused && (nativeEl.src || this.nativeTrackId)) {
+      if (nativeEl && nativeEl.paused && getAttachedMediaUrl(nativeEl) && this.nativeTrackId) {
         nativeEl.play().catch(() => {});
       }
       return;
@@ -1343,12 +1486,13 @@ class AudioDspEngine {
       }
     } catch {}
     const el = this.getCurrentElement();
-    if (el && el.paused) {
+    if (el && el.paused && getAttachedMediaUrl(el)) {
       el.play().catch(() => {});
     }
   }
 
   public pause() {
+    this.stopNativeFadeOut();
     if (this.nativeEl && !this.nativeEl.paused) {
       this.nativeEl.pause();
     }
@@ -1362,15 +1506,35 @@ class AudioDspEngine {
     }
   }
 
-  public stopAll() {
+  public stopAll(clearTrack = false) {
     if (this.crossfadeAnimFrame) cancelAnimationFrame(this.crossfadeAnimFrame);
     this.isCrossfading = false;
-    if (this.nativeEl && !this.nativeEl.paused) {
-      this.nativeEl.pause();
+    this.stopNativeFadeOut();
+    if (this.nativeEl) {
+      if (!this.nativeEl.paused) this.nativeEl.pause();
+      if (clearTrack) {
+        try {
+          detachHlsFromElement(this.nativeEl);
+          this.nativeEl.removeAttribute('src');
+          this.nativeEl.load();
+        } catch {}
+        this.nativeTrackId = null;
+      }
     }
     this.decks?.forEach((d) => {
-      d.el.pause();
+      if (!d.el.paused) d.el.pause();
+      if (clearTrack) {
+        try {
+          detachHlsFromElement(d.el);
+          d.el.removeAttribute('src');
+          d.el.load();
+        } catch {}
+        d.currentTrackId = null;
+      }
     });
+    if (clearTrack) {
+      this.emitBuffering(false);
+    }
   }
 
   public onTimeUpdate(cb: (time: number, duration: number, trackId: string) => void) {
@@ -1432,13 +1596,12 @@ class AudioDspEngine {
       this.ensureAudioGraph();
     } catch {}
     const deck = decks[deckIdx];
-    const wasSame = deck.currentTrackId === trackId && deck.el.src === src && !deck.el.error;
+    const wasSame =
+      deck.currentTrackId === trackId && getAttachedMediaUrl(deck.el) === src && !deck.el.error;
     deck.currentTrackId = trackId;
     if (!wasSame) {
       deck.el.pause();
-      this.applyCrossOriginForSrc(deck.el, src);
-      deck.el.src = src;
-      deck.el.load();
+      attachMediaSourceUrl(deck.el, src, { requireCors: true });
     }
     this.notifyDjListeners();
   }

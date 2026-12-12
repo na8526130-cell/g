@@ -17,6 +17,12 @@ import { audioDspEngine, DjDeckSnapshot } from '../services/audioDspEngine';
 import { getAllOfflineTracks, getPlayableOfflineTrack } from '../services/offlineStorage';
 import { Track } from '../types/music';
 import { SafeImage } from './SafeImage';
+import {
+  fetchStreamBlobViaBridge,
+  isGasEnvironment,
+  pickAudioStreamFormat,
+  resolveDirectYtStreams,
+} from '../utils/ytStreamBridge';
 
 function formatTimeSec(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -63,12 +69,57 @@ export const DjMixerModal: React.FC = () => {
     return Array.from(map.values()).slice(0, 60);
   }, [currentTrack, queue, likedTracks, recentTracks, offlineTracks]);
 
+  const bridgeDeckBlobsRef = React.useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    return () => {
+      bridgeDeckBlobsRef.current.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {}
+      });
+      bridgeDeckBlobsRef.current.clear();
+    };
+  }, []);
+
   const resolveDeckAudioUrl = useCallback(async (track: Track): Promise<string> => {
     if (track.isLocal || track.id.startsWith('local_') || track.id.startsWith('shared_')) {
       const resolved = await getPlayableOfflineTrack(track);
       if (resolved?.audioUrl) return resolved.audioUrl;
     }
-    return `/api/music/audio-stream/${encodeURIComponent(track.id)}?quality=high`;
+    const targetId = track.podcastVideoId || track.id;
+    const cachedBlobUrl = bridgeDeckBlobsRef.current.get(targetId);
+    if (cachedBlobUrl) return cachedBlobUrl;
+
+    if (!isGasEnvironment()) {
+      try {
+        const infoRes = await fetch(
+          `/api/music/audio-stream/info/${encodeURIComponent(targetId)}?quality=high`
+        );
+        if (infoRes.ok) {
+          const info = await infoRes.json().catch(() => null);
+          if (info?.available) {
+            return `/api/music/audio-stream/${encodeURIComponent(targetId)}?quality=high`;
+          }
+        }
+      } catch {}
+    }
+
+    try {
+      const resolved = await resolveDirectYtStreams(targetId);
+      const picked = pickAudioStreamFormat(resolved, 'high');
+      if (picked) {
+        const blob = await fetchStreamBlobViaBridge(picked.url, {
+          mimeType: picked.mimeType,
+          contentLength: picked.contentLength,
+        });
+        const blobUrl = URL.createObjectURL(blob);
+        bridgeDeckBlobsRef.current.set(targetId, blobUrl);
+        return blobUrl;
+      }
+    } catch {}
+
+    return `/api/music/audio-stream/${encodeURIComponent(targetId)}?quality=high`;
   }, []);
 
   const loadTrackToDeck = useCallback(

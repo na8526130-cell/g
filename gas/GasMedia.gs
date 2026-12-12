@@ -39,20 +39,39 @@ function parseCodecFromMimeGas(mime) {
   return 'Audio';
 }
 
+var YT_PLAYER_BASES_GAS = [
+  'https://www.googleapis.com/youtubei/v1',
+  'https://youtubei.googleapis.com/youtubei/v1',
+  'https://www.youtube.com/youtubei/v1'
+];
+
 function probeMediaUrlGas(url, headers) {
   try {
     var h = Object.assign({}, headers || {}, { Range: 'bytes=0-1023' });
     var resp = UrlFetchApp.fetch(url, { headers: h, muteHttpExceptions: true });
     var st = resp.getResponseCode();
-    if (st >= 400) return { ok: false, status: st, totalSize: 0, contentType: '' };
-    var rh = resp.getAllHeaders();
-    var cr = getHeaderCI(rh, 'content-range');
-    var m = cr.match(/\/(\d+)/);
-    var total = m ? Number(m[1]) : (Number(getHeaderCI(rh, 'content-length')) || 0);
-    return { ok: true, status: st, totalSize: total, contentType: getHeaderCI(rh, 'content-type') || 'audio/mp4' };
-  } catch (e) {
-    return { ok: false, status: 0, totalSize: 0, contentType: '' };
+    if (st < 400) {
+      var rh = resp.getAllHeaders();
+      var cr = getHeaderCI(rh, 'content-range');
+      var m = cr.match(/\/(\d+)/);
+      var total = m ? Number(m[1]) : (Number(getHeaderCI(rh, 'content-length')) || 0);
+      return { ok: true, status: st, totalSize: total, contentType: getHeaderCI(rh, 'content-type') || 'audio/mp4' };
+    }
+  } catch (e) {}
+
+  if (String(url || '').indexOf('range=') === -1) {
+    try {
+      var rangeUrl = url + (url.indexOf('?') !== -1 ? '&' : '?') + 'range=0-1023';
+      var qr = UrlFetchApp.fetch(rangeUrl, { headers: headers || {}, muteHttpExceptions: true });
+      var qst = qr.getResponseCode();
+      if (qst < 400) {
+        var qrh = qr.getAllHeaders();
+        var clenM = String(url).match(/[?&]clen=(\d+)/);
+        return { ok: true, status: qst, totalSize: clenM ? Number(clenM[1]) : 0, contentType: getHeaderCI(qrh, 'content-type') || 'audio/mp4' };
+      }
+    } catch (e2) {}
   }
+  return { ok: false, status: 0, totalSize: 0, contentType: '' };
 }
 
 function selectFormatsByQualityGas(formats, quality) {
@@ -73,29 +92,70 @@ function selectFormatsByQualityGas(formats, quality) {
   });
 }
 
+function ytPlayerPostGas(endpoint, clientCfg, extraPayload, skipVisitor) {
+  var cObj = Object.assign({}, clientCfg.client);
+  var vdKey = 'gas_yt_vd_' + clientCfg.name;
+  if (!skipVisitor) {
+    var cachedVd = kvGet(vdKey);
+    if (cachedVd && !cObj.visitorData) cObj.visitorData = cachedVd;
+  }
+  var pBody = Object.assign({ context: { client: cObj } }, extraPayload || {});
+  if (clientCfg.thirdParty) pBody.context.thirdParty = clientCfg.thirdParty;
+
+  for (var b = 0; b < YT_PLAYER_BASES_GAS.length; b++) {
+    try {
+      var resp = UrlFetchApp.fetch(YT_PLAYER_BASES_GAS[b] + '/' + endpoint + '?prettyPrint=false', {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'User-Agent': clientCfg.ua },
+        payload: JSON.stringify(pBody),
+        muteHttpExceptions: true
+      });
+      if (resp.getResponseCode() >= 400) continue;
+      var parsed = JSON.parse(resp.getContentText() || '{}');
+      var vd = parsed && parsed.responseContext && parsed.responseContext.visitorData;
+      if (vd && typeof vd === 'string') kvSet(vdKey, vd, 1800);
+      return parsed;
+    } catch (e) {}
+  }
+  return null;
+}
+
 function resolveStreamGas(videoId, wantVideo, quality, maxHeight) {
   var qNorm = (quality === 'low' || quality === 'normal') ? quality : 'best';
-  var ck = 'gas_stream_' + videoId + '_' + (wantVideo ? 'v' + (maxHeight || 0) : qNorm);
+  var ck = 'gas_stream_v2_' + videoId + '_' + (wantVideo ? 'v' + (maxHeight || 0) : qNorm);
   var cached = kvGet(ck);
   if (cached && cached.url) return cached;
 
   var clients = [
-    { name: 'ANDROID_VR', client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L', hl: 'ja', gl: 'JP' }, ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip' },
-    { name: 'IOS', client: { clientName: 'IOS', clientVersion: '19.45.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.1.0.22B83', hl: 'ja', gl: 'JP' }, ua: 'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)' },
-    { name: 'ANDROID', client: { clientName: 'ANDROID', clientVersion: '19.44.38', androidSdkVersion: 34, osName: 'Android', osVersion: '14', hl: 'ja', gl: 'JP' }, ua: 'com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip' },
+    { name: 'ANDROID_VR', needsVisitor: true, client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L', hl: 'ja', gl: 'JP' }, ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip' },
+    { name: 'ANDROID', client: { clientName: 'ANDROID', clientVersion: '20.03.35', androidSdkVersion: 34, osName: 'Android', osVersion: '14', hl: 'ja', gl: 'JP' }, ua: 'com.google.android.youtube/20.03.35 (Linux; U; Android 14) gzip' },
+    { name: 'ANDROID_VR_ALT', needsVisitor: true, client: { clientName: 'ANDROID_VR', clientVersion: '1.56.21', deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L', hl: 'ja', gl: 'JP' }, ua: 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip' },
+    { name: 'IOS', client: { clientName: 'IOS', clientVersion: '20.03.02', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.2.1.22C161', hl: 'ja', gl: 'JP' }, ua: 'com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)' },
+    { name: 'VISIONOS', needsVisitor: true, client: { clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice17,1', osName: 'visionOS', osVersion: '26.5.23O471', hl: 'ja', gl: 'JP' }, ua: GAS_BROWSER_UA },
+    { name: 'ANDROID_SDKLESS', client: { clientName: 'ANDROID', clientVersion: '20.10.38', osName: 'Android', osVersion: '15', hl: 'ja', gl: 'JP' }, ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip' },
+    { name: 'IOS_ALT', client: { clientName: 'IOS', clientVersion: '20.11.6', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82', hl: 'ja', gl: 'JP' }, ua: 'com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)' },
+    { name: 'TVHTML5', client: { clientName: 'TVHTML5', clientVersion: '7.20260707.07.00', platform: 'TV', hl: 'ja', gl: 'JP' }, playbackContext: { contentPlaybackContext: { signatureTimestamp: 20795 } }, ua: GAS_BROWSER_UA },
     { name: 'TV_EMBEDDED', client: { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', hl: 'ja', gl: 'JP' }, thirdParty: { embedUrl: 'https://www.youtube.com/watch?v=' + videoId }, ua: GAS_BROWSER_UA }
   ];
 
   for (var i = 0; i < clients.length; i++) {
     var c = clients[i];
     try {
-      var pBody = { context: { client: c.client }, videoId: videoId, contentCheckOk: true, racyCheckOk: true };
-      if (c.thirdParty) pBody.context.thirdParty = c.thirdParty;
-      var resp = UrlFetchApp.fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-        method: 'post', contentType: 'application/json', headers: { 'User-Agent': c.ua }, payload: JSON.stringify(pBody), muteHttpExceptions: true
-      });
-      if (resp.getResponseCode() >= 400) continue;
-      var json = JSON.parse(resp.getContentText() || '{}');
+      if (c.needsVisitor && !kvGet('gas_yt_vd_' + c.name)) {
+        ytPlayerPostGas('visitor_id', c, {}, true);
+      }
+      var pExtra = { videoId: videoId, contentCheckOk: true, racyCheckOk: true };
+      if (c.playbackContext) pExtra.playbackContext = c.playbackContext;
+      var json = ytPlayerPostGas('player', c, pExtra, false);
+      var stPlay = (json && json.playabilityStatus && json.playabilityStatus.status) || 'NO_STATUS';
+      if (stPlay === 'LOGIN_REQUIRED' || stPlay === 'UNPLAYABLE') {
+        var vRes = ytPlayerPostGas('visitor_id', c, {}, true);
+        if (vRes && vRes.responseContext && vRes.responseContext.visitorData) {
+          json = ytPlayerPostGas('player', c, pExtra, false);
+        }
+      }
+      if (!json) continue;
       var sd = json.streamingData || {};
       var streamHdr = { 'User-Agent': c.ua };
       var cands = [];

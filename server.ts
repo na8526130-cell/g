@@ -2546,6 +2546,25 @@ export async function createApp(options?: {
         const socialLinks = await resolveArtistSocialLinks('Official髭男dism', 'UC84Rm0a3gimYXPtqp5O_JRw').catch(
           () => ({})
         );
+        let dynamicTopSongs: any[] = [];
+        try {
+          const freshYt = await refreshInnertube();
+          const songSearch: any = await freshYt.music.search('Official髭男dism', { type: 'song' });
+          dynamicTopSongs = getSearchShelfContents(songSearch, 'songs')
+            .filter((s: any) => s?.id)
+            .slice(0, 12)
+            .map((s: any) => ({
+              id: s.id,
+              title: s.title?.toString?.() || '',
+              artist: normalizeArtistName(s.artists?.[0]?.name || 'Official髭男dism'),
+              artistId: 'UC84Rm0a3gimYXPtqp5O_JRw',
+              album: s.album?.name || '',
+              duration: s.duration?.text || '',
+              durationSeconds: parseDurationToSeconds(s.duration?.text || ''),
+              thumbnail: getBestThumbnail(s.thumbnails || []),
+            }));
+        } catch {}
+
         const fallbackArtist = {
           header: {
             id: 'UC84Rm0a3gimYXPtqp5O_JRw',
@@ -2556,13 +2575,16 @@ export async function createApp(options?: {
               'https://yt3.googleusercontent.com/zZy89DQBNNe9nMoOeR-xiJKiINPI1Y1YzePRO2Fwt4pj20Tm_FkBHnQODMAoxapzaT_tiSacaKR3TiVb=w544-h544-s-l90-rj',
             ...socialLinks,
           },
-          topSongs: [
-            { id: 'bt8wNQJaKAk', title: 'I Love...', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:43', thumbnail: 'https://yt3.googleusercontent.com/zZy89DQBNNe9nMoOeR-xiJKiINPI1Y1YzePRO2Fwt4pj20Tm_FkBHnQODMAoxapzaT_tiSacaKR3TiVb=w544-h544-s-l90-rj' },
-            { id: 'O1bhZgkC4Gw', title: 'Cry Baby', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:02', thumbnail: 'https://yt3.googleusercontent.com/zZy89DQBNNe9nMoOeR-xiJKiINPI1Y1YzePRO2Fwt4pj20Tm_FkBHnQODMAoxapzaT_tiSacaKR3TiVb=w544-h544-s-l90-rj' },
-            { id: 'TQ8WlA2GXbk', title: 'Subtitle', artist: 'Official髭男dism', artistId, album: 'Subtitle', duration: '5:05', thumbnail: 'https://i.ytimg.com/vi/TQ8WlA2GXbk/hqdefault.jpg' },
-            { id: 'H6Y8eZ4p7cM', title: 'Pretender', artist: 'Official髭男dism', artistId, album: 'Traveler', duration: '5:26', thumbnail: 'https://i.ytimg.com/vi/H6Y8eZ4p7cM/hqdefault.jpg' },
-            { id: 'K9jL8pQ2n4X', title: 'Mixed Nuts', artist: 'Official髭男dism', artistId, album: 'ミックスナッツ EP', duration: '3:33', thumbnail: 'https://i.ytimg.com/vi/K9jL8pQ2n4X/hqdefault.jpg' },
-          ],
+          topSongs:
+            dynamicTopSongs.length > 0
+              ? dynamicTopSongs
+              : [
+                  { id: 'TQ8WlA2GXbk', title: 'Pretender', artist: 'Official髭男dism', artistId, album: 'Traveler', duration: '5:26', thumbnail: 'https://i.ytimg.com/vi/TQ8WlA2GXbk/hqdefault.jpg' },
+                  { id: 'bt8wNQJaKAk', title: 'I LOVE...', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:43', thumbnail: 'https://i.ytimg.com/vi/bt8wNQJaKAk/hqdefault.jpg' },
+                  { id: 'O1bhZgkC4Gw', title: 'Cry Baby', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:02', thumbnail: 'https://i.ytimg.com/vi/O1bhZgkC4Gw/hqdefault.jpg' },
+                  { id: 'kff_DXor7jc', title: 'Laughter', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '5:53', thumbnail: 'https://i.ytimg.com/vi/kff_DXor7jc/hqdefault.jpg' },
+                  { id: '6lnS-8FVod4', title: 'Universe', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:46', thumbnail: 'https://i.ytimg.com/vi/6lnS-8FVod4/hqdefault.jpg' },
+                ],
           albums: [
             { id: 'MPREb_KVsxzaWluhH', title: 'Rejoice', year: '2024', thumbnail: '/assets/covers/rejoice.jpg' },
             { id: 'MPREb_QCAGO0Lbeum', title: 'Editorial', year: '2021', thumbnail: '/assets/covers/editorial.jpg' },
@@ -2798,33 +2820,57 @@ export async function createApp(options?: {
         return res.json(fallbackResult);
       }
 
-      // Verified fallback for ラブとピースは君の中
+      // Dynamic search fallback for ラブとピースは君の中 (never map titles to wrong/fake video IDs)
       if (
         rawAlbumId === 'MPREb_lvUlrlxInIt' ||
         rawAlbumId.toLowerCase().includes('love')
       ) {
-        const fallbackLovePeace = {
-          header: {
-            id: 'MPREb_lvUlrlxInIt',
-            title: 'ラブとピースは君の中',
-            artist: 'Official髭男dism',
-            artistId: 'UC84Rm0a3gimYXPtqp5O_JRw',
-            thumbnail: '/assets/covers/love_peace.jpg',
-            trackCount: 8,
-          },
-          tracks: [
-            { index: 1, id: 'TQ8WlA2GXbk', title: '恋の前ならえ', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '4:28', thumbnail: 'https://i.ytimg.com/vi/TQ8WlA2GXbk/hqdefault.jpg' },
-            { index: 2, id: 'v2Xz_D9z9xk', title: '日曜日のラブレター', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '3:54', thumbnail: 'https://i.ytimg.com/vi/v2Xz_D9z9xk/hqdefault.jpg' },
-            { index: 3, id: 'EHw0CEWP_5g', title: '瞳の奥の銀河', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '4:34', thumbnail: 'https://i.ytimg.com/vi/EHw0CEWP_5g/hqdefault.jpg' },
-            { index: 4, id: 'Vv6K-w0a3aE', title: '愛なんだが...', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '4:18', thumbnail: 'https://i.ytimg.com/vi/Vv6K-w0a3aE/hqdefault.jpg' },
-            { index: 5, id: 'a5q_6hC7n_w', title: 'Parade', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '3:45', thumbnail: 'https://i.ytimg.com/vi/a5q_6hC7n_w/hqdefault.jpg' },
-            { index: 6, id: 'uF5C2w8k8bY', title: '雪急く朝が来る', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '4:06', thumbnail: 'https://i.ytimg.com/vi/uF5C2w8k8bY/hqdefault.jpg' },
-            { index: 7, id: 'H6Y8eZ4p7cM', title: '始発が導く幸福論', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '3:43', thumbnail: 'https://i.ytimg.com/vi/H6Y8eZ4p7cM/hqdefault.jpg' },
-            { index: 8, id: 'K9jL8pQ2n4X', title: 'SWEET TWEET', artist: 'Official髭男dism', album: 'ラブとピースは君の中', duration: '4:16', thumbnail: 'https://i.ytimg.com/vi/K9jL8pQ2n4X/hqdefault.jpg' },
-          ],
-        };
-        kvCache.set(cacheKey, fallbackLovePeace, 24 * 3600);
-        return res.json(fallbackLovePeace);
+        try {
+          const freshYt = await refreshInnertube();
+          const titles = [
+            '恋の前ならえ',
+            '日曜日のラブレター',
+            '瞳の奥の銀河',
+            '愛なんだが...',
+            'Parade',
+            '雪急く朝が来る',
+            '始発が導く幸福論',
+            'SWEET TWEET',
+          ];
+          const resolvedTracks: any[] = [];
+          for (let i = 0; i < titles.length; i++) {
+            const t = titles[i];
+            const sRes: any = await freshYt.music.search(`Official髭男dism ${t}`, { type: 'song' }).catch(() => null);
+            const hit = getSearchShelfContents(sRes, 'songs').find((x: any) => x?.id);
+            if (hit?.id) {
+              resolvedTracks.push({
+                index: i + 1,
+                id: hit.id,
+                title: hit.title?.toString?.() || t,
+                artist: 'Official髭男dism',
+                album: 'ラブとピースは君の中',
+                duration: hit.duration?.text || '',
+                durationSeconds: parseDurationToSeconds(hit.duration?.text || ''),
+                thumbnail: getBestThumbnail(hit.thumbnails || []) || '/assets/covers/love_peace.jpg',
+              });
+            }
+          }
+          if (resolvedTracks.length > 0) {
+            const fallbackLovePeace = {
+              header: {
+                id: 'MPREb_lvUlrlxInIt',
+                title: 'ラブとピースは君の中',
+                artist: 'Official髭男dism',
+                artistId: 'UC84Rm0a3gimYXPtqp5O_JRw',
+                thumbnail: '/assets/covers/love_peace.jpg',
+                trackCount: resolvedTracks.length,
+              },
+              tracks: resolvedTracks,
+            };
+            kvCache.set(cacheKey, fallbackLovePeace, 24 * 3600);
+            return res.json(fallbackLovePeace);
+          }
+        } catch {}
       }
 
       recordLog({

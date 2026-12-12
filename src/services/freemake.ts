@@ -1,6 +1,14 @@
 import { saveOfflineTrack } from './offlineStorage';
 import { recordDownloadHistory } from './downloadHistory';
 import { Track } from '../types/music';
+import {
+  extractYtVideoId,
+  fetchStreamBlobViaBridge,
+  isGasEnvironment,
+  pickAudioStreamFormat,
+  pickVideoStreamFormat,
+  resolveDirectYtStreams,
+} from '../utils/ytStreamBridge';
 
 export type FreemakeFormatId =
   | 'mp3_320'
@@ -250,16 +258,67 @@ export async function probeFreemakeTrack(params: {
   if (params.durationSeconds && params.durationSeconds > 0) {
     qs.set('durationSeconds', String(Math.round(params.durationSeconds)));
   }
-  const res = await fetch(`/api/freemake/probe?${qs.toString()}`);
-  if (!res.ok) {
-    let errMsg = 'プローブに失敗しました';
+  const res = await fetch(`/api/freemake/probe?${qs.toString()}`).catch(() => null);
+  let probeData: FreemakeProbeResponse | null = null;
+  let probeErrMsg = 'プローブに失敗しました';
+  if (res && res.ok) {
+    probeData = (await res.json()) as FreemakeProbeResponse;
+  } else if (res) {
     try {
       const j = await res.json();
-      if (j?.error) errMsg = j.error;
+      if (j?.error) probeErrMsg = j.error;
     } catch {}
-    throw new Error(errMsg);
   }
-  return res.json();
+
+  const ytVid = probeData?.videoId || extractYtVideoId(params.videoId || params.url || '');
+  if (ytVid && (!probeData || !probeData.fullTrackTitle || !probeData.fullTrackAvailable)) {
+    try {
+      const bridgeRes = await resolveDirectYtStreams(ytVid);
+      if (bridgeRes) {
+        const dTitle = bridgeRes.videoDetails?.title || probeData?.fullTrackTitle || params.title || ytVid;
+        const dAuthor = bridgeRes.videoDetails?.author || probeData?.resolvedArtist || params.artist || '';
+        const dDur =
+          Number(bridgeRes.videoDetails?.lengthSeconds || 0) ||
+          probeData?.fullTrackDurationSec ||
+          params.durationSeconds ||
+          0;
+        return {
+          videoId: ytVid,
+          resolvedSiteName: probeData?.resolvedSiteName || 'YouTube',
+          resolvedUrl: probeData?.resolvedUrl || `https://www.youtube.com/watch?v=${ytVid}`,
+          resolvedArtist: dAuthor || null,
+          thumbnailUrl: probeData?.thumbnailUrl || `https://i.ytimg.com/vi/${ytVid}/hqdefault.jpg`,
+          album: probeData?.album || null,
+          playlistId: probeData?.playlistId || null,
+          playlistTitle: probeData?.playlistTitle || null,
+          playlistItems: probeData?.playlistItems || [],
+          fullTrackAvailable: true,
+          fullTrackSource: probeData?.fullTrackSource || `YouTube Bridge (${bridgeRes.clientKey})`,
+          fullTrackTitle: dTitle || null,
+          fullTrackDurationSec: dDur || null,
+          matchedSites:
+            probeData?.matchedSites && probeData.matchedSites.length > 0
+              ? probeData.matchedSites
+              : [
+                  {
+                    siteId: 'youtube-direct',
+                    siteName: 'YouTube Direct',
+                    title: dTitle || ytVid,
+                    durationSec: dDur || 0,
+                    score: 160,
+                  },
+                ],
+          officialPreviewAvailable: Boolean(probeData?.officialPreviewAvailable),
+          officialPreviewSource: probeData?.officialPreviewSource || null,
+          hasServerCookie: Boolean(probeData?.hasServerCookie),
+          hasCobaltServer: Boolean(probeData?.hasCobaltServer),
+        };
+      }
+    } catch {}
+  }
+
+  if (probeData) return probeData;
+  throw new Error(probeErrMsg);
 }
 
 function extractFilenameFromDisposition(headerVal: string | null, fallbackName: string): string {
@@ -967,6 +1026,111 @@ export async function downloadWithFreemake(params: {
 
   const fallbackName = `${params.artist ? `${params.artist} - ` : ''}${params.title || 'track'}.${ext}`;
 
+  const ytVid = extractYtVideoId(params.videoId || params.url || '');
+  const isVideoFmt = ['mp4', 'mkv', 'avi', 'webm'].includes(params.format);
+  const maxHeight =
+    params.quality === '2160'
+      ? 2160
+      : params.quality === '1080'
+      ? 1080
+      : params.quality === '720'
+      ? 720
+      : params.quality === '480'
+      ? 480
+      : params.quality === '360'
+      ? 360
+      : 0;
+
+  const downloadViaYtBridge = async (videoIdToFetch: string): Promise<FetchedJobFile> => {
+    emit({
+      stage: 'fetching',
+      percent: 18,
+      message: 'ブラウザ直接ブリッジ (Origin:null) でストリームを解析中...',
+    });
+
+    const resolved = await resolveDirectYtStreams(videoIdToFetch, { needVideo: isVideoFmt });
+    if (!resolved) {
+      throw new Error('直接ストリームを取得できませんでした');
+    }
+
+    let pickedUrl = '';
+    let pickedMime = isVideoFmt ? 'video/mp4' : 'audio/mp4';
+    let pickedLen = 0;
+    let sourceLabel = `YouTube Bridge (${resolved.clientKey})`;
+
+    if (isVideoFmt) {
+      const vFmt = pickVideoStreamFormat(resolved, maxHeight);
+      if (!vFmt) throw new Error('再生可能な動画ストリームが見つかりませんでした');
+      pickedUrl = vFmt.url;
+      pickedMime = vFmt.mimeType || 'video/mp4';
+      sourceLabel = `YouTube 動画直接取得 (${vFmt.label} / ${vFmt.clientKey})`;
+    } else {
+      const aFmt = pickAudioStreamFormat(resolved, 'high');
+      if (!aFmt) throw new Error('再生可能な音声ストリームが見つかりませんでした');
+      pickedUrl = aFmt.url;
+      pickedMime = aFmt.mimeType || 'audio/mp4';
+      pickedLen = aFmt.contentLength || 0;
+      sourceLabel = `YouTube 音声直接取得 (${aFmt.label} / ${aFmt.clientKey})`;
+    }
+
+    emit({
+      stage: 'downloading',
+      percent: 32,
+      sourceLabel,
+      totalBytes: pickedLen || undefined,
+      message: 'ストリームを受信中 (ダイレクトチャンク取得)...',
+    });
+
+    const blob = await fetchStreamBlobViaBridge(pickedUrl, {
+      mimeType: pickedMime,
+      contentLength: pickedLen,
+      onProgress: (receivedBytes, totalBytes) => {
+        const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.5;
+        emit({
+          stage: 'downloading',
+          percent: 32 + ratio * 63,
+          receivedBytes,
+          totalBytes: totalBytes || undefined,
+          message: 'ストリームを受信中 (ダイレクト)...',
+        });
+      },
+    });
+
+    const resolvedMime = (blob.type || pickedMime || '').toLowerCase();
+    const bridgeExt = isVideoFmt
+      ? resolvedMime.includes('webm')
+        ? 'webm'
+        : 'mp4'
+      : resolvedMime.includes('webm') || resolvedMime.includes('opus')
+      ? 'webm'
+      : 'm4a';
+
+    const resolvedTitle =
+      params.title || String(resolved.videoDetails?.title || '') || videoIdToFetch;
+    const resolvedArtist =
+      params.artist || String(resolved.videoDetails?.author || '');
+    const cleanBase =
+      `${resolvedArtist ? `${resolvedArtist} - ` : ''}${resolvedTitle}`
+        .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 100) || videoIdToFetch;
+
+    return {
+      blob,
+      filename: `${cleanBase}_freemake.${bridgeExt}`,
+      sourceKind: 'youtube-direct',
+      sourceLabel,
+      durationSec:
+        Number(resolved.videoDetails?.lengthSeconds || 0) ||
+        params.durationSeconds ||
+        0,
+      passthrough: true,
+      artworkUrl: params.thumbnail || `https://i.ytimg.com/vi/${videoIdToFetch}/hqdefault.jpg`,
+      album: params.album || undefined,
+    };
+  };
+
   try {
     if (!cachedEngineCaps) {
       try {
@@ -974,77 +1138,98 @@ export async function downloadWithFreemake(params: {
       } catch {}
     }
 
-    let fetched: FetchedJobFile;
+    let fetched: FetchedJobFile | null = null;
 
-    if (cachedEngineCaps?.isVercel) {
-      // Single-request mode for Vercel serverless (stateless functions)
-      fetched = await executeDirectDownloadRequest(payload, fallbackName, emit);
-    } else {
-      const startResp = await fetch('/api/freemake/download/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+    // In GAS, use the browser Origin:null bridge first for YouTube downloads (avoids 24MB GAS limit & Google IP blocks)
+    if (isGasEnvironment() && ytVid && !params.allowPreviewFallback) {
+      try {
+        fetched = await downloadViaYtBridge(ytVid);
+      } catch {}
+    }
 
-      if (!startResp.ok) {
-        let errMsg = 'ダウンロードの開始に失敗しました';
-        try {
-          const errJson = await startResp.json();
-          if (errJson?.error) errMsg = errJson.error;
-        } catch {}
-        throw new Error(errMsg);
-      }
-
-      const startJson = (await startResp.json()) as { jobId: string; isVercel?: boolean };
-      if (startJson.isVercel) {
-        if (cachedEngineCaps) cachedEngineCaps.isVercel = true;
-        fetched = await executeDirectDownloadRequest(payload, fallbackName, emit);
-      } else {
-        const jobId = startJson.jobId;
-        emit({ jobId });
-        try {
-          const readyProgress = await waitForServerJobCompletion(jobId, (p) => {
-            emit({
-              stage: p.stage === 'ready' ? 'downloading' : p.stage,
-              percent: p.percent,
-              message: p.message,
-              receivedBytes: p.receivedBytes,
-              totalBytes: p.totalBytes,
-              processedSec: p.processedSec,
-              durationSec: p.durationSec,
-              sourceLabel: p.sourceLabel,
-            });
+    if (!fetched) {
+      try {
+        if (cachedEngineCaps?.isVercel) {
+          // Single-request mode for Vercel serverless (stateless functions)
+          fetched = await executeDirectDownloadRequest(payload, fallbackName, emit);
+        } else {
+          const startResp = await fetch('/api/freemake/download/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
           });
 
-          emit({
-            stage: 'downloading',
-            percent: 90,
-            message: 'ファイルを端末へ受信中...',
-            receivedBytes: 0,
-            totalBytes: readyProgress.totalBytes,
-          });
+          if (!startResp.ok) {
+            let errMsg = 'ダウンロードの開始に失敗しました';
+            try {
+              const errJson = await startResp.json();
+              if (errJson?.error) errMsg = errJson.error;
+            } catch {}
+            throw new Error(errMsg);
+          }
 
-          fetched = await fetchJobFileWithProgress({
-            jobId,
-            knownTotalBytes: readyProgress.totalBytes,
-            fallbackFilename: fallbackName,
-            onBytes: (receivedBytes, totalBytes) => {
-              const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.5;
-              emit({
-                stage: 'downloading',
-                percent: 90 + ratio * 8,
-                receivedBytes,
-                totalBytes: totalBytes || undefined,
-                message: 'ファイルを端末へ受信中...',
-              });
-            },
-          });
-        } catch (jobErr: any) {
-          if (jobErr instanceof FreemakeStatelessFallbackError) {
+          const startJson = (await startResp.json()) as { jobId: string; isVercel?: boolean };
+          if (startJson.isVercel) {
+            if (cachedEngineCaps) cachedEngineCaps.isVercel = true;
             fetched = await executeDirectDownloadRequest(payload, fallbackName, emit);
           } else {
-            throw jobErr;
+            const jobId = startJson.jobId;
+            emit({ jobId });
+            try {
+              const readyProgress = await waitForServerJobCompletion(jobId, (p) => {
+                emit({
+                  stage: p.stage === 'ready' ? 'downloading' : p.stage,
+                  percent: p.percent,
+                  message: p.message,
+                  receivedBytes: p.receivedBytes,
+                  totalBytes: p.totalBytes,
+                  processedSec: p.processedSec,
+                  durationSec: p.durationSec,
+                  sourceLabel: p.sourceLabel,
+                });
+              });
+
+              emit({
+                stage: 'downloading',
+                percent: 90,
+                message: 'ファイルを端末へ受信中...',
+                receivedBytes: 0,
+                totalBytes: readyProgress.totalBytes,
+              });
+
+              fetched = await fetchJobFileWithProgress({
+                jobId,
+                knownTotalBytes: readyProgress.totalBytes,
+                fallbackFilename: fallbackName,
+                onBytes: (receivedBytes, totalBytes) => {
+                  const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.5;
+                  emit({
+                    stage: 'downloading',
+                    percent: 90 + ratio * 8,
+                    receivedBytes,
+                    totalBytes: totalBytes || undefined,
+                    message: 'ファイルを端末へ受信中...',
+                  });
+                },
+              });
+            } catch (jobErr: any) {
+              if (jobErr instanceof FreemakeStatelessFallbackError) {
+                fetched = await executeDirectDownloadRequest(payload, fallbackName, emit);
+              } else {
+                throw jobErr;
+              }
+            }
           }
+        }
+      } catch (serverErr: any) {
+        if (ytVid) {
+          try {
+            fetched = await downloadViaYtBridge(ytVid);
+          } catch {
+            throw serverErr;
+          }
+        } else {
+          throw serverErr;
         }
       }
     }

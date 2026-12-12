@@ -1127,31 +1127,56 @@ async function probeRemoteStream(
   url: string,
   headers: Record<string, string>
 ): Promise<{ ok: boolean; totalSize: number }> {
+  const readClen = (rawUrl: string) => {
+    try {
+      return Number(new URL(rawUrl).searchParams.get('clen') || 0) || 0;
+    } catch {
+      return 0;
+    }
+  };
   try {
     const probe = await fetch(url, {
       method: 'GET',
       headers: { ...headers, Range: 'bytes=0-1023' },
       signal: AbortSignal.timeout(4500),
     });
-    if (!probe.ok && probe.status !== 206) {
-      return { ok: false, totalSize: 0 };
+    if (probe.ok || probe.status === 206) {
+      let totalSize = 0;
+      const cr = probe.headers.get('content-range') || '';
+      const m = cr.match(/\/(\d+)$/);
+      if (m?.[1]) {
+        totalSize = Number(m[1]) || 0;
+      } else {
+        const cl = Number(probe.headers.get('content-length') || 0) || 0;
+        const clen = readClen(url);
+        if (clen > 0) totalSize = clen;
+        else if (probe.status === 200 && cl > 1024) totalSize = cl;
+      }
+      try {
+        await probe.body?.cancel();
+      } catch {}
+      return { ok: true, totalSize };
     }
-    let totalSize = 0;
-    const cr = probe.headers.get('content-range') || '';
-    const m = cr.match(/\/(\d+)$/);
-    if (m?.[1]) {
-      totalSize = Number(m[1]) || 0;
-    } else {
-      const cl = Number(probe.headers.get('content-length') || 0) || 0;
-      if (probe.status === 200 && cl > 1024) totalSize = cl;
-    }
+  } catch {}
+
+  if (!url.includes('range=')) {
     try {
-      await probe.body?.cancel();
+      const rangeUrl = url + (url.includes('?') ? '&' : '?') + 'range=0-1023';
+      const qProbe = await fetch(rangeUrl, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(4500),
+      });
+      if (qProbe.ok || qProbe.status === 206) {
+        try {
+          await qProbe.body?.cancel();
+        } catch {}
+        return { ok: true, totalSize: readClen(url) };
+      }
     } catch {}
-    return { ok: true, totalSize };
-  } catch {
-    return { ok: false, totalSize: 0 };
   }
+
+  return { ok: false, totalSize: 0 };
 }
 
 async function resolveBilibiliStreamForCandidate(
@@ -2293,14 +2318,24 @@ async function resolveYouTubeDirectStream(
     return formatsList.filter((f: any) => typeof f?.url === 'string');
   };
 
+  const YT_API_BASES = [
+    'https://www.googleapis.com/youtubei/v1',
+    'https://youtubei.googleapis.com/youtubei/v1',
+    'https://www.youtube.com/youtubei/v1',
+  ];
+  const visitorByClient: Record<string, string> = {};
+
   const clients: Array<{
     name: string;
+    needsVisitor?: boolean;
     client: Record<string, any>;
     ua: string;
     thirdParty?: Record<string, any>;
+    playbackContext?: Record<string, any>;
   }> = [
     {
       name: 'ANDROID_VR',
+      needsVisitor: true,
       client: {
         clientName: 'ANDROID_VR',
         clientVersion: '1.60.19',
@@ -2315,31 +2350,100 @@ async function resolveYouTubeDirectStream(
       ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
     },
     {
-      name: 'IOS',
-      client: {
-        clientName: 'IOS',
-        clientVersion: '19.45.4',
-        deviceMake: 'Apple',
-        deviceModel: 'iPhone16,2',
-        osName: 'iPhone',
-        osVersion: '18.1.0.22B83',
-        hl: 'ja',
-        gl: 'JP',
-      },
-      ua: 'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)',
-    },
-    {
       name: 'ANDROID',
       client: {
         clientName: 'ANDROID',
-        clientVersion: '19.44.38',
+        clientVersion: '20.03.35',
         androidSdkVersion: 34,
         osName: 'Android',
         osVersion: '14',
         hl: 'ja',
         gl: 'JP',
       },
-      ua: 'com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip',
+      ua: 'com.google.android.youtube/20.03.35 (Linux; U; Android 14) gzip',
+    },
+    {
+      name: 'ANDROID_VR_ALT',
+      needsVisitor: true,
+      client: {
+        clientName: 'ANDROID_VR',
+        clientVersion: '1.56.21',
+        deviceMake: 'Oculus',
+        deviceModel: 'Quest 3',
+        androidSdkVersion: 32,
+        osName: 'Android',
+        osVersion: '12L',
+        hl: 'ja',
+        gl: 'JP',
+      },
+      ua: 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    },
+    {
+      name: 'IOS',
+      client: {
+        clientName: 'IOS',
+        clientVersion: '20.03.02',
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone16,2',
+        osName: 'iPhone',
+        osVersion: '18.2.1.22C161',
+        hl: 'ja',
+        gl: 'JP',
+      },
+      ua: 'com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)',
+    },
+    {
+      name: 'VISIONOS',
+      needsVisitor: true,
+      client: {
+        clientName: 'VISIONOS',
+        clientVersion: '1.02',
+        deviceMake: 'Apple',
+        deviceModel: 'RealityDevice17,1',
+        osName: 'visionOS',
+        osVersion: '26.5.23O471',
+        hl: 'ja',
+        gl: 'JP',
+      },
+      ua: BROWSER_UA,
+    },
+    {
+      name: 'ANDROID_SDKLESS',
+      client: {
+        clientName: 'ANDROID',
+        clientVersion: '20.10.38',
+        osName: 'Android',
+        osVersion: '15',
+        hl: 'ja',
+        gl: 'JP',
+      },
+      ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
+    },
+    {
+      name: 'IOS_ALT',
+      client: {
+        clientName: 'IOS',
+        clientVersion: '20.11.6',
+        deviceMake: 'Apple',
+        deviceModel: 'iPhone16,2',
+        osName: 'iPhone',
+        osVersion: '18.3.2.22D82',
+        hl: 'ja',
+        gl: 'JP',
+      },
+      ua: 'com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    },
+    {
+      name: 'TVHTML5',
+      client: {
+        clientName: 'TVHTML5',
+        clientVersion: '7.20260707.07.00',
+        platform: 'TV',
+        hl: 'ja',
+        gl: 'JP',
+      },
+      playbackContext: { contentPlaybackContext: { signatureTimestamp: 20795 } },
+      ua: BROWSER_UA,
     },
     {
       name: 'TV_EMBEDDED',
@@ -2352,49 +2456,72 @@ async function resolveYouTubeDirectStream(
       thirdParty: { embedUrl: `https://www.youtube.com/watch?v=${videoId}` },
       ua: BROWSER_UA,
     },
-    {
-      name: 'WEB',
-      client: {
-        clientName: 'WEB',
-        clientVersion: '2.20250101.00.00',
-        hl: 'ja',
-        gl: 'JP',
-      },
-      ua: BROWSER_UA,
-    },
   ];
+
+  const callClientEndpoint = async (
+    endpoint: string,
+    c: (typeof clients)[number],
+    extra: Record<string, any>,
+    skipVisitorData = false
+  ): Promise<any | null> => {
+    const client = { ...c.client };
+    if (!skipVisitorData && visitorByClient[c.name] && !client.visitorData) {
+      client.visitorData = visitorByClient[c.name];
+    }
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'User-Agent': c.ua,
+    };
+    if (cookie) headers.Cookie = cookie;
+    const body: Record<string, any> = {
+      context: {
+        client,
+        ...(c.thirdParty ? { thirdParty: c.thirdParty } : {}),
+      },
+      ...extra,
+    };
+    for (const base of YT_API_BASES) {
+      try {
+        const resp = await fetch(`${base}/${endpoint}?prettyPrint=false`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!resp.ok) continue;
+        const j = (await resp.json()) as any;
+        const vd = j?.responseContext?.visitorData;
+        if (vd && typeof vd === 'string') visitorByClient[c.name] = vd;
+        return j;
+      } catch {}
+    }
+    return null;
+  };
 
   let lastReason = '';
   if (allowSite('youtube-direct')) {
     for (const c of clients) {
       try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'User-Agent': c.ua,
-        };
-        if (cookie) headers.Cookie = cookie;
-
-        const body: Record<string, any> = {
-          context: {
-            client: c.client,
-            ...(c.thirdParty ? { thirdParty: c.thirdParty } : {}),
-          },
+        if (c.needsVisitor && !visitorByClient[c.name]) {
+          await callClientEndpoint('visitor_id', c, {}, true);
+        }
+        const playerExtra: Record<string, any> = {
           videoId,
           contentCheckOk: true,
           racyCheckOk: true,
+          ...(c.playbackContext ? { playbackContext: c.playbackContext } : {}),
+          ...(poToken ? { serviceIntegrityDimensions: { poToken } } : {}),
         };
-        if (poToken) {
-          body.serviceIntegrityDimensions = { poToken };
+        let json = await callClientEndpoint('player', c, playerExtra);
+        let status = json?.playabilityStatus?.status || 'NO_STATUS';
+        if (status === 'LOGIN_REQUIRED' || status === 'UNPLAYABLE') {
+          const vRes = await callClientEndpoint('visitor_id', c, {}, true);
+          if (vRes?.responseContext?.visitorData) {
+            json = await callClientEndpoint('player', c, playerExtra);
+            status = json?.playabilityStatus?.status || 'NO_STATUS';
+          }
         }
-
-        const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(5000),
-        });
-        if (!resp.ok) continue;
-        const json = (await resp.json()) as any;
+        if (!json) continue;
         if (json?.playabilityStatus?.reason) {
           lastReason = String(json.playabilityStatus.reason);
         }

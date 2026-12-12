@@ -1,6 +1,13 @@
 // Google Apps Script (HtmlService) runtime bridge
 // Completely no-op when running on standard Node/Express/Vercel server.
 
+import {
+  extractYtVideoId,
+  fetchStreamBlobViaBridge,
+  pickAudioStreamFormat,
+  resolveDirectYtStreams,
+} from './ytStreamBridge';
+
 interface GasSocketInstance {
   readyState: number;
   onopen: ((ev: any) => void) | null;
@@ -322,6 +329,76 @@ function installGasBridge() {
     const localDataUrl = getLocalAssetDataUrl(pathAndQuery);
     if (localDataUrl) {
       return nativeFetch(localDataUrl);
+    }
+
+    // Handle YouTube direct audio stream routes via browser Origin:null bridge first
+    if (pathAndQuery.startsWith('/api/music/audio-stream')) {
+      const reqObj = typeof input !== 'string' && !(input instanceof URL) ? input : null;
+      const method = (init?.method || reqObj?.method || 'GET').toUpperCase();
+      if (method === 'GET') {
+        const qIdx = pathAndQuery.indexOf('?');
+        const cleanPath = qIdx >= 0 ? pathAndQuery.slice(0, qIdx) : pathAndQuery;
+        const qs = new URLSearchParams(qIdx >= 0 ? pathAndQuery.slice(qIdx + 1) : '');
+        const quality = qs.get('quality') || 'high';
+
+        if (cleanPath === '/api/music/audio-stream/capability') {
+          try {
+            const probe = await resolveDirectYtStreams('dQw4w9WgXcQ');
+            if (probe && pickAudioStreamFormat(probe, 'high')) {
+              return new Response(JSON.stringify({ available: true }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
+          } catch {}
+        } else if (cleanPath.startsWith('/api/music/audio-stream/info/')) {
+          const vid = extractYtVideoId(cleanPath.slice('/api/music/audio-stream/info/'.length));
+          if (vid) {
+            try {
+              const resolved = await resolveDirectYtStreams(vid);
+              const picked = pickAudioStreamFormat(resolved, quality);
+              if (resolved && picked) {
+                return new Response(
+                  JSON.stringify({
+                    available: true,
+                    codec: picked.codecLabel,
+                    bitrateKbps: picked.bitrateKbps || 128,
+                    sampleRateHz: picked.sampleRateHz || 48000,
+                    mimeType: picked.mimeType,
+                    sourceLabel: `YouTube Bridge (${picked.clientKey})`,
+                    contentLength: picked.contentLength || 0,
+                  }),
+                  { status: 200, headers: { 'Content-Type': 'application/json' } }
+                );
+              }
+            } catch {}
+          }
+        } else if (cleanPath.startsWith('/api/music/audio-stream/')) {
+          const vid = extractYtVideoId(cleanPath.slice('/api/music/audio-stream/'.length));
+          if (vid) {
+            try {
+              const resolved = await resolveDirectYtStreams(vid);
+              const picked = pickAudioStreamFormat(resolved, quality);
+              if (resolved && picked) {
+                const blob = await fetchStreamBlobViaBridge(picked.url, {
+                  mimeType: picked.mimeType,
+                  contentLength: picked.contentLength,
+                });
+                return new Response(blob, {
+                  status: 200,
+                  headers: {
+                    'Content-Type': picked.mimeType || blob.type || 'audio/mp4',
+                    'X-Audio-Codec': picked.codecLabel,
+                    'X-Audio-Bitrate': String(picked.bitrateKbps || 128),
+                    'X-Sample-Rate': String(picked.sampleRateHz || 48000),
+                    'X-Quality-Mode': quality,
+                  },
+                });
+              }
+            } catch {}
+          }
+        }
+      }
     }
 
     // Route /api/* calls to Code.gs apiDispatch()
@@ -670,10 +747,80 @@ function installGasBridge() {
     logicalMediaSrcMap.set(el, rawUrl);
     el.setAttribute('data-gas-media-req', norm);
 
+    const applyPlayableUrl = (playableUrl: string) => {
+      if (el.getAttribute('data-gas-media-req') !== norm) return;
+      const savedTime = el.currentTime || 0;
+      nativeMediaSrcDesc.set!.call(el, playableUrl);
+      el.load();
+      if (savedTime > 0.5) {
+        el.addEventListener(
+          'loadedmetadata',
+          () => {
+            try {
+              el.currentTime = savedTime;
+            } catch {}
+          },
+          { once: true }
+        );
+      }
+      if (pendingMediaPlayMap.get(el)) {
+        pendingMediaPlayMap.set(el, false);
+        nativeMediaPlay.call(el).catch(() => {});
+      }
+    };
+
     const cached = resolvedMediaBlobCache.get(norm);
     if (cached) {
-      nativeMediaSrcDesc.set.call(el, cached);
+      applyPlayableUrl(cached);
       return;
+    }
+
+    // For pure native <audio> (no crossorigin / no Web Audio DSP graph), assign direct googlevideo URL with no-referrer for instant playback
+    if (
+      norm.startsWith('/api/music/audio-stream/') &&
+      !norm.startsWith('/api/music/audio-stream/info/') &&
+      norm !== '/api/music/audio-stream/capability' &&
+      !el.crossOrigin
+    ) {
+      const qIdx = norm.indexOf('?');
+      const cleanPath = qIdx >= 0 ? norm.slice(0, qIdx) : norm;
+      const qs = new URLSearchParams(qIdx >= 0 ? norm.slice(qIdx + 1) : '');
+      const vid = extractYtVideoId(cleanPath.slice('/api/music/audio-stream/'.length));
+      const quality = qs.get('quality') || 'high';
+      if (vid) {
+        resolveDirectYtStreams(vid)
+          .then((resolved) => {
+            if (el.getAttribute('data-gas-media-req') !== norm) return;
+            const picked = pickAudioStreamFormat(resolved, quality);
+            if (picked) {
+              try {
+                el.setAttribute('referrerpolicy', 'no-referrer');
+                el.removeAttribute('crossorigin');
+              } catch {}
+              applyPlayableUrl(picked.url);
+              return;
+            }
+            throw new Error('Bridge direct URL unavailable');
+          })
+          .catch(() => {
+            if (el.getAttribute('data-gas-media-req') !== norm) return;
+            gasFetchImpl(norm)
+              .then(async (resp) => {
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const blob = await resp.blob();
+                if (!blob || blob.size === 0) throw new Error('Empty audio blob');
+                return URL.createObjectURL(blob);
+              })
+              .then((blobUrl) => {
+                resolvedMediaBlobCache.set(norm, blobUrl);
+                applyPlayableUrl(blobUrl);
+              })
+              .catch(() => {
+                pendingMediaPlayMap.set(el, false);
+              });
+          });
+        return;
+      }
     }
 
     gasFetchImpl(norm)
@@ -684,26 +831,8 @@ function installGasBridge() {
         return URL.createObjectURL(blob);
       })
       .then((blobUrl) => {
-        if (el.getAttribute('data-gas-media-req') !== norm) return;
         resolvedMediaBlobCache.set(norm, blobUrl);
-        const savedTime = el.currentTime || 0;
-        nativeMediaSrcDesc.set!.call(el, blobUrl);
-        el.load();
-        if (savedTime > 0.5) {
-          el.addEventListener(
-            'loadedmetadata',
-            () => {
-              try {
-                el.currentTime = savedTime;
-              } catch {}
-            },
-            { once: true }
-          );
-        }
-        if (pendingMediaPlayMap.get(el)) {
-          pendingMediaPlayMap.set(el, false);
-          nativeMediaPlay.call(el).catch(() => {});
-        }
+        applyPlayableUrl(blobUrl);
       })
       .catch(() => {
         pendingMediaPlayMap.set(el, false);
@@ -744,8 +873,12 @@ function installGasBridge() {
 
     HTMLMediaElement.prototype.play = function () {
       const req = this.getAttribute('data-gas-media-req');
-      const nativeCur = nativeMediaSrcDesc.get!.call(this);
-      if (req && (!nativeCur || !String(nativeCur).startsWith('blob:'))) {
+      const nativeCur = String(nativeMediaSrcDesc.get!.call(this) || '');
+      const hasResolvedMedia =
+        nativeCur.startsWith('blob:') ||
+        nativeCur.startsWith('https://') ||
+        nativeCur.startsWith('http://');
+      if (req && !hasResolvedMedia) {
         pendingMediaPlayMap.set(this, true);
         return Promise.resolve();
       }

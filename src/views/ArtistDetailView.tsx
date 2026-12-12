@@ -1,8 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlayer } from '../context/PlayerContext';
 import { api } from '../services/api';
 import { Artist, Track, Album, Playlist, ArtistLiveSetlist } from '../types/music';
 import { SafeImage } from '../components/SafeImage';
+import {
+  BridgeAudioTrack,
+  evictResolvedYtStream,
+  resolveDirectYtStreams,
+} from '../utils/ytStreamBridge';
+import {
+  attachMediaSourceUrl,
+  canPlayHlsStream,
+  detachHlsFromElement,
+} from '../utils/hlsAttach';
 import {
   ArrowLeft,
   Play,
@@ -44,6 +54,194 @@ const RELATED_FALLBACK_NAMES = [
   '緑黄色社会',
   'RADWIMPS',
 ];
+
+interface ClipStreamCandidate {
+  videoUrl: string;
+  audioUrl?: string;
+}
+
+const DirectClipPlayer: React.FC<{ clipId: string; title: string }> = ({ clipId, title }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const candidatesRef = useRef<ClipStreamCandidate[]>([]);
+  const candidateIdxRef = useRef<number>(0);
+  const refreshedRef = useRef<boolean>(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  const applyCandidate = useCallback((cand: ClipStreamCandidate | undefined) => {
+    const v = videoRef.current;
+    const a = audioRef.current;
+    if (!v || !cand) return;
+    setFailed(false);
+    if (a) {
+      a.pause();
+      if (cand.audioUrl) {
+        attachMediaSourceUrl(a, cand.audioUrl, { requireCors: false });
+      } else {
+        detachHlsFromElement(a);
+        a.removeAttribute('src');
+        a.load();
+      }
+    }
+    v.muted = Boolean(cand.audioUrl);
+    attachMediaSourceUrl(v, cand.videoUrl, { requireCors: false });
+    v.play().catch(() => {});
+  }, []);
+
+  const loadClip = useCallback(
+    async (forceRefresh = false) => {
+      setLoading(true);
+      setFailed(false);
+      if (forceRefresh) {
+        evictResolvedYtStream(clipId);
+      }
+      const res = await resolveDirectYtStreams(clipId, { forceRefresh, needVideo: true });
+      if (!res) {
+        setLoading(false);
+        setFailed(true);
+        return;
+      }
+      const cands: ClipStreamCandidate[] = [];
+      const seen = new Set<string>();
+      const bestAudio: BridgeAudioTrack | undefined = res.audioList?.[0];
+
+      if (canPlayHlsStream() && res.hlsManifestUrl) {
+        seen.add(res.hlsManifestUrl);
+        cands.push({ videoUrl: res.hlsManifestUrl });
+      }
+
+      for (const c of res.combined || []) {
+        if (c?.url && !seen.has(c.url)) {
+          seen.add(c.url);
+          cands.push({ videoUrl: c.url });
+        }
+      }
+      for (const h of res.hqList || []) {
+        if (h?.url && !seen.has(h.url)) {
+          seen.add(h.url);
+          cands.push({ videoUrl: h.url, audioUrl: bestAudio?.url });
+        }
+      }
+
+      candidatesRef.current = cands;
+      candidateIdxRef.current = 0;
+      if (cands.length === 0) {
+        setLoading(false);
+        setFailed(true);
+        return;
+      }
+      applyCandidate(cands[0]);
+    },
+    [clipId, applyCandidate]
+  );
+
+  useEffect(() => {
+    refreshedRef.current = false;
+    loadClip(false);
+    return () => {
+      const v = videoRef.current;
+      const a = audioRef.current;
+      if (v) {
+        v.pause();
+        detachHlsFromElement(v);
+        v.removeAttribute('src');
+        v.load();
+      }
+      if (a) {
+        a.pause();
+        detachHlsFromElement(a);
+        a.removeAttribute('src');
+        a.load();
+      }
+    };
+  }, [loadClip]);
+
+  const handleVideoError = () => {
+    const nextIdx = candidateIdxRef.current + 1;
+    if (nextIdx < candidatesRef.current.length) {
+      candidateIdxRef.current = nextIdx;
+      applyCandidate(candidatesRef.current[nextIdx]);
+      return;
+    }
+    if (!refreshedRef.current) {
+      refreshedRef.current = true;
+      loadClip(true);
+      return;
+    }
+    setLoading(false);
+    setFailed(true);
+  };
+
+  return (
+    <div className="relative w-full h-full bg-black flex items-center justify-center">
+      <video
+        ref={videoRef}
+        title={title}
+        controls
+        autoPlay
+        playsInline
+        className="w-full h-full object-contain"
+        onLoadedData={() => setLoading(false)}
+        onPlaying={() => {
+          setLoading(false);
+          const a = audioRef.current;
+          const v = videoRef.current;
+          if (a && a.src && v) {
+            if (Math.abs(a.currentTime - v.currentTime) > 0.25) {
+              try {
+                a.currentTime = v.currentTime;
+              } catch {}
+            }
+            a.playbackRate = v.playbackRate;
+            a.play().catch(() => {});
+          }
+        }}
+        onPause={() => {
+          audioRef.current?.pause();
+        }}
+        onSeeking={() => {
+          const a = audioRef.current;
+          const v = videoRef.current;
+          if (a && a.src && v) {
+            try {
+              a.currentTime = v.currentTime;
+            } catch {}
+          }
+        }}
+        onRateChange={() => {
+          const a = audioRef.current;
+          const v = videoRef.current;
+          if (a && a.src && v) {
+            a.playbackRate = v.playbackRate;
+          }
+        }}
+        onError={handleVideoError}
+      />
+      <audio ref={audioRef} playsInline className="hidden" />
+      {loading && !failed && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/55 pointer-events-none">
+          <Loader2 className="w-7 h-7 animate-spin text-red-500" />
+        </div>
+      )}
+      {failed && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/85 p-4 text-center">
+          <p className="text-xs text-neutral-300">動画ストリームを読み込めませんでした</p>
+          <button
+            type="button"
+            onClick={() => {
+              refreshedRef.current = false;
+              loadClip(true);
+            }}
+            className="px-3.5 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
+          >
+            再読み込み
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const ArtistDetailView: React.FC = () => {
   const {
@@ -565,13 +763,7 @@ export const ArtistDetailView: React.FC = () => {
             </div>
 
             <div className="relative w-full aspect-[9/14] sm:aspect-video bg-black">
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${activeClip.id}?autoplay=1&rel=0&playsinline=1`}
-                title={activeClip.title}
-                className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
+              <DirectClipPlayer clipId={activeClip.id} title={activeClip.title} />
             </div>
 
             <div className="p-4 flex items-center justify-between gap-3 bg-[#141418]">

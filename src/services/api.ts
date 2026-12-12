@@ -21,6 +21,7 @@ import { CollabPlaylistRoom, ConnectCommandPayload, ConnectDeviceInfo } from '..
 import { toBase64Image } from '../utils/imageBase64';
 import { saveOfflineMeta } from './offlineStorage';
 import { getApiCacheEntry, setApiCacheEntry } from './apiCacheDb';
+import { pickAudioStreamFormat, resolveDirectYtStreams } from '../utils/ytStreamBridge';
 
 // Admin session Bearer token kept strictly in JS memory (never persisted in localStorage/sessionStorage)
 let adminSessionToken: string | null = null;
@@ -662,24 +663,14 @@ export const api = {
   },
 
   /**
-   * Prefetch core Home data, mixes, artist metadata, and YouTube IFrame script
+   * Prefetch core Home data, mixes, and artist metadata
    * while the user is choosing between Mobile and PC mode.
    */
   prefetchBootData(options?: { currentTrack?: Track | null; topArtists?: string[] }) {
     if (bootPrefetchTriggered) return;
     bootPrefetchTriggered = true;
 
-    // 1. Preload YouTube IFrame API script so player initializes immediately
-    if (typeof document !== 'undefined' && !(window as any).YT?.Player) {
-      if (!document.getElementById('yt-iframe-api-script')) {
-        const tag = document.createElement('script');
-        tag.id = 'yt-iframe-api-script';
-        tag.src = 'https://www.youtube.com/iframe_api';
-        document.head.appendChild(tag);
-      }
-    }
-
-    // 2. Core Home Explore + Official髭男dism spotlight + Artist albums + Curated + Default mood
+    // 1. Core Home Explore + Official髭男dism spotlight + Artist albums + Curated + Default mood
     this.getExplore()
       .then((res) => saveOfflineMeta('cached_explore', res).catch(() => {}))
       .catch(() => {});
@@ -1663,21 +1654,47 @@ export const api = {
       const res = await fetch(
         `/api/music/audio-stream/info/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(quality)}`
       );
-      if (!res.ok) return { available: false };
-      return res.json();
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.available) return data;
+      }
     } catch {
-      return { available: false };
+      // fall through to browser bridge
     }
+    try {
+      const resolved = await resolveDirectYtStreams(videoId);
+      const picked = pickAudioStreamFormat(resolved, quality);
+      if (resolved && picked) {
+        return {
+          available: true,
+          codec: picked.codecLabel,
+          bitrateKbps: picked.bitrateKbps || 128,
+          sampleRateHz: picked.sampleRateHz || 48000,
+          mimeType: picked.mimeType,
+          sourceLabel: `YouTube Bridge (${picked.clientKey})`,
+        };
+      }
+    } catch {}
+    return { available: false };
   },
 
   async getAudioStreamCapability(): Promise<{ available: boolean; reason?: string }> {
     try {
       const res = await fetch('/api/music/audio-stream/capability');
-      if (!res.ok) return { available: false };
-      return res.json();
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.available) return data;
+      }
     } catch {
-      return { available: false };
+      // fall through to browser bridge
     }
+    try {
+      const probe = await resolveDirectYtStreams('dQw4w9WgXcQ');
+      if (probe && pickAudioStreamFormat(probe, 'high')) {
+        return { available: true };
+      }
+    } catch {}
+    return { available: false, reason: 'UNAVAILABLE' };
   },
 
   // --- AI Playlist & AI Radio ---

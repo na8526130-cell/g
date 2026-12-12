@@ -207,7 +207,7 @@ export const AudioDspModal: React.FC = () => {
                         ? 'MV動画モード再生中'
                         : shouldUseDirectDsp
                         ? 'ダイレクト高音質再生（待機）'
-                        : 'YouTube Embed再生中'}
+                        : 'ダイレクトストリーム再生中'}
                     </span>
                     {audioStreamMeta && (
                       <span className="text-[11px] font-mono tabular-nums text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-md">
@@ -239,7 +239,7 @@ export const AudioDspModal: React.FC = () => {
 
             {!shouldUseDirectDsp && currentTrack && (
               <p className="text-[11px] text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5 leading-snug">
-                ※ イコライザー・空間オーディオ・Sing減衰は共有オフライン・ローカル音源・オフライン保存済み曲の再生時にリアルタイム適用されます。
+                ※ MV動画モード再生中は映像ストリーム優先のためDSPをバイパスします。音声モードに切り替えるとイコライザー・空間オーディオ・Sing減衰が適用されます。
               </p>
             )}
 

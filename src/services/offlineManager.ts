@@ -7,6 +7,12 @@ import {
   saveCachedTrackAudio,
 } from './offlineStorage';
 import { recordDownloadHistory } from './downloadHistory';
+import {
+  fetchStreamBlobViaBridge,
+  isGasEnvironment,
+  pickAudioStreamFormat,
+  resolveDirectYtStreams,
+} from '../utils/ytStreamBridge';
 
 function warmArtworkCache(url?: string): void {
   if (!url || typeof window === 'undefined') return;
@@ -46,54 +52,112 @@ export async function downloadTrackForOffline(
   const effectiveQuality: AudioQualityMode =
     quality === 'hires' || quality === 'lossless' ? 'high' : quality;
 
+  const isPodcastDirect = Boolean(track.trackType === 'podcast' && track.audioUrl && !track.podcastVideoId);
   let streamUrl = `/api/music/audio-stream/${encodeURIComponent(targetYtId)}?quality=${encodeURIComponent(effectiveQuality)}`;
-  if (track.trackType === 'podcast' && track.audioUrl && !track.podcastVideoId) {
+  if (isPodcastDirect && track.audioUrl) {
     streamUrl = `/api/podcasts/proxy-audio?url=${encodeURIComponent(track.audioUrl)}`;
   }
 
   onProgress?.(5);
 
-  const response = await fetch(streamUrl, { signal });
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(
-      errText && errText.length < 180
-        ? `音声の取得に失敗しました (${response.status}): ${errText}`
-        : `音声の取得に失敗しました (HTTP ${response.status})`
-    );
-  }
+  let contentType = 'audio/mp4';
+  let blob: Blob | null = null;
+  let serverErr: Error | null = null;
 
-  const contentType = response.headers.get('content-type') || 'audio/mp4';
-  if (contentType.includes('text/html') || contentType.includes('application/json')) {
-    throw new Error('音声ストリームではなく無効なレスポンスが返されました');
-  }
-
-  const totalBytes = Number(response.headers.get('content-length') || '0');
-  let blob: Blob;
-
-  if (response.body && typeof response.body.getReader === 'function') {
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        received += value.byteLength;
-        if (totalBytes > 0) {
-          onProgress?.(Math.min(95, Math.max(8, Math.round((received / totalBytes) * 90) + 5)));
-        } else {
-          onProgress?.(Math.min(90, 15 + Math.round(received / (1024 * 120))));
-        }
-      }
+  const tryBridgeDownload = async (): Promise<{ blob: Blob; mimeType: string }> => {
+    const resolved = await resolveDirectYtStreams(targetYtId);
+    const picked = pickAudioStreamFormat(resolved, effectiveQuality);
+    if (!resolved || !picked) {
+      throw new Error('直接ストリームの抽出に失敗しました');
     }
+    onProgress?.(12);
+    const b = await fetchStreamBlobViaBridge(picked.url, {
+      mimeType: picked.mimeType,
+      contentLength: picked.contentLength,
+      signal,
+      onProgress: (received, total) => {
+        if (total > 0) {
+          onProgress?.(Math.min(95, Math.max(12, Math.round((received / total) * 83) + 12)));
+        } else {
+          onProgress?.(Math.min(92, 16 + Math.round(received / (1024 * 120))));
+        }
+      },
+    });
+    return { blob: b, mimeType: picked.mimeType || b.type || 'audio/mp4' };
+  };
 
-    const blobParts = chunks.map((chunk) => new Uint8Array(chunk));
-    blob = new Blob(blobParts, { type: contentType });
-  } else {
-    blob = await response.blob();
+  if (isGasEnvironment() && !isPodcastDirect) {
+    try {
+      const bridgeRes = await tryBridgeDownload();
+      blob = bridgeRes.blob;
+      contentType = bridgeRes.mimeType;
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal?.aborted) throw err;
+      serverErr = err;
+    }
+  }
+
+  if (!blob) {
+    try {
+      const response = await fetch(streamUrl, { signal });
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        throw new Error(
+          errText && errText.length < 180
+            ? `音声の取得に失敗しました (${response.status}): ${errText}`
+            : `音声の取得に失敗しました (HTTP ${response.status})`
+        );
+      }
+
+      contentType = response.headers.get('content-type') || 'audio/mp4';
+      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        throw new Error('音声ストリームではなく無効なレスポンスが返されました');
+      }
+
+      const totalBytes = Number(response.headers.get('content-length') || '0');
+      if (response.body && typeof response.body.getReader === 'function') {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.byteLength;
+            if (totalBytes > 0) {
+              onProgress?.(Math.min(95, Math.max(8, Math.round((received / totalBytes) * 90) + 5)));
+            } else {
+              onProgress?.(Math.min(90, 15 + Math.round(received / (1024 * 120))));
+            }
+          }
+        }
+
+        const blobParts = chunks.map((chunk) => new Uint8Array(chunk));
+        blob = new Blob(blobParts, { type: contentType });
+      } else {
+        blob = await response.blob();
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal?.aborted) throw err;
+      serverErr = err;
+    }
+  }
+
+  if ((!blob || blob.size < 2048) && !isPodcastDirect && !isGasEnvironment()) {
+    try {
+      const bridgeRes = await tryBridgeDownload();
+      blob = bridgeRes.blob;
+      contentType = bridgeRes.mimeType;
+    } catch (bridgeErr: any) {
+      if (bridgeErr?.name === 'AbortError' || signal?.aborted) throw bridgeErr;
+      throw serverErr || bridgeErr;
+    }
+  }
+
+  if (!blob && serverErr) {
+    throw serverErr;
   }
 
   if (!blob || blob.size < 2048) {
