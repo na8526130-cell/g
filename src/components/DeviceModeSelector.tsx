@@ -63,7 +63,7 @@ export const DeviceModeSelector: React.FC = () => {
             </svg>
           </div>
           <span className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-            zero<span className="text-red-500">-music</span>
+            kaito<span className="text-red-500">-music</span>
           </span>
         </div>
 
