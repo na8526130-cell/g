@@ -1120,7 +1120,7 @@ export const HomeExploreView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-8 pb-24">
+    <div className="space-y-9 pb-24">
       {/* Offline banner */}
       {isFromCache && (
         <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-neutral-900/90 border border-neutral-800 rounded-xl text-neutral-300 text-xs">
@@ -1174,7 +1174,7 @@ export const HomeExploreView: React.FC = () => {
         </div>
 
         {/* Compact Studio Launcher Grid (Mobile & PC 1-tap access) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 pt-0.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-1">
           <button
             type="button"
             onClick={() => setAiPlaylistModalOpen(true)}
@@ -1433,7 +1433,7 @@ export const HomeExploreView: React.FC = () => {
                     className={`absolute top-1 right-1 z-10 w-7 h-7 rounded-full backdrop-blur-md flex items-center justify-center transition-all cursor-pointer ${
                       isLikedItem
                         ? 'bg-black/75 text-red-500 opacity-100'
-                        : 'bg-black/55 text-white/85 hover:text-red-400 opacity-100 md:opacity-0 md:group-hover:opacity-100'
+                        : 'bg-black/55 text-white/85 hover:text-red-400 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100'
                     }`}
                     title={isLikedItem ? 'お気に入り解除' : 'お気に入りに追加'}
                   >
@@ -1542,7 +1542,7 @@ export const HomeExploreView: React.FC = () => {
           </h2>
         </div>
 
-        <div className="flex md:grid md:grid-cols-5 gap-3.5 md:gap-4 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 scrollbar-none snap-x snap-mandatory">
+        <div className="flex md:grid md:grid-cols-3 lg:grid-cols-5 gap-3.5 md:gap-4 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 scrollbar-none snap-x snap-mandatory">
           {popularRadios.map((station) => (
             <div
               key={station.id}
@@ -1639,7 +1639,7 @@ export const HomeExploreView: React.FC = () => {
                     useBase64
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
-                  <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all">
+                  <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-all">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1837,7 +1837,7 @@ export const HomeExploreView: React.FC = () => {
           アーティスト特集
         </h2>
 
-        <div className="flex md:grid md:grid-cols-6 gap-3.5 md:gap-4 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 scrollbar-none snap-x snap-mandatory">
+        <div className="flex md:grid md:grid-cols-3 lg:grid-cols-6 gap-3.5 md:gap-4 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 scrollbar-none snap-x snap-mandatory">
           {thisIsCards.map((item) => (
             <button
               key={item.name}
@@ -2032,7 +2032,7 @@ export const HomeExploreView: React.FC = () => {
             注目のリリース
           </h2>
 
-          <div className="flex md:grid md:grid-cols-6 gap-3.5 md:gap-4 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 scrollbar-none snap-x snap-mandatory">
+          <div className="flex md:grid md:grid-cols-3 lg:grid-cols-6 gap-3.5 md:gap-4 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-3 px-3 md:mx-0 md:px-0 scrollbar-none snap-x snap-mandatory">
             {data.newReleases.slice(0, 12).map((item) => {
               const isLikedItem = item.id ? likedAlbumIds.has(item.id) : false;
               return (
@@ -2062,7 +2062,7 @@ export const HomeExploreView: React.FC = () => {
                         className={`absolute top-1.5 right-1.5 z-10 w-8 h-8 rounded-full backdrop-blur-md flex items-center justify-center transition-all cursor-pointer ${
                           isLikedItem
                             ? 'bg-black/75 text-red-500 opacity-100'
-                            : 'bg-black/55 text-white/85 hover:text-red-400 opacity-100 md:opacity-0 md:group-hover:opacity-100'
+                            : 'bg-black/55 text-white/85 hover:text-red-400 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100'
                         }`}
                         title={isLikedItem ? 'お気に入り解除' : 'お気に入りに追加'}
                       >

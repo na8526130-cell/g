@@ -1386,7 +1386,7 @@ export const SearchView: React.FC = () => {
                                 className={`absolute top-2 right-2 z-10 w-8 h-8 rounded-full backdrop-blur-md flex items-center justify-center transition-all cursor-pointer ${
                                   isLikedAlbum
                                     ? 'bg-black/75 text-red-500 opacity-100'
-                                    : 'bg-black/60 text-white/80 hover:text-red-400 opacity-90 sm:opacity-0 sm:group-hover:opacity-100'
+                                    : 'bg-black/60 text-white/80 hover:text-red-400 opacity-90 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100'
                                 }`}
                                 title={isLikedAlbum ? 'お気に入り解除' : 'お気に入りに追加'}
                               >
@@ -1445,7 +1445,7 @@ export const SearchView: React.FC = () => {
                                 className={`absolute top-2 right-2 z-10 w-8 h-8 rounded-full backdrop-blur-md flex items-center justify-center transition-all cursor-pointer ${
                                   isLikedPl
                                     ? 'bg-black/75 text-red-500 opacity-100'
-                                    : 'bg-black/60 text-white/80 hover:text-red-400 opacity-90 sm:opacity-0 sm:group-hover:opacity-100'
+                                    : 'bg-black/60 text-white/80 hover:text-red-400 opacity-90 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100'
                                 }`}
                                 title={isLikedPl ? 'お気に入り解除' : 'お気に入りに追加'}
                               >
@@ -1504,7 +1504,7 @@ export const SearchView: React.FC = () => {
                                 e.stopPropagation();
                                 openFreemakeModal(vid);
                               }}
-                              className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/70 hover:bg-sky-600 text-white backdrop-blur-md flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-all cursor-pointer shadow"
+                              className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/70 hover:bg-sky-600 text-white backdrop-blur-md flex items-center justify-center opacity-95 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-all cursor-pointer shadow"
                               title="ダウンロード・保存"
                               aria-label="ダウンロード・保存"
                             >
@@ -1724,7 +1724,7 @@ export const SearchView: React.FC = () => {
                               className={`absolute top-2 right-2 z-10 w-8 h-8 rounded-full backdrop-blur-md flex items-center justify-center transition-all cursor-pointer ${
                                 isLikedCard
                                   ? 'bg-black/75 text-red-500 opacity-100'
-                                  : 'bg-black/60 text-white/80 hover:text-red-400 opacity-90 sm:opacity-0 sm:group-hover:opacity-100'
+                                  : 'bg-black/60 text-white/80 hover:text-red-400 opacity-90 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100'
                               }`}
                               title={isLikedCard ? 'お気に入り解除' : 'お気に入りに追加'}
                             >
@@ -1737,7 +1737,7 @@ export const SearchView: React.FC = () => {
                                 e.stopPropagation();
                                 openFreemakeModal(item);
                               }}
-                              className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/70 hover:bg-sky-600 text-white backdrop-blur-md flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-all cursor-pointer shadow"
+                              className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/70 hover:bg-sky-600 text-white backdrop-blur-md flex items-center justify-center opacity-95 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-all cursor-pointer shadow"
                               title="ダウンロード・保存"
                               aria-label="ダウンロード・保存"
                             >

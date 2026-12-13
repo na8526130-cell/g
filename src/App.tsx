@@ -191,7 +191,7 @@ const MainLayout: React.FC = () => {
         className={`flex-1 w-full mx-auto ${
           isMobileMode
             ? 'max-w-lg px-4 pt-4 pb-36'
-            : 'max-w-7xl px-6 md:px-8 pt-6 pb-28'
+            : 'max-w-[1440px] px-4 sm:px-6 md:px-8 pt-6 pb-28'
         }`}
       >
         {/* Dynamic View Content */}

@@ -27,6 +27,8 @@ import {
   Podcast,
   Sliders,
   Wrench,
+  LayoutGrid,
+  ChevronDown,
 } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { IOSInstallGuideModal } from './PWAInstallBanner';
@@ -84,6 +86,8 @@ export const TopNavbar: React.FC = () => {
   const [conversions, setConversions] = useState<SearchConversionCandidate[]>([]);
   const [isSuggestOpen, setIsSuggestOpen] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
 
   const { isInstalled, isInstallable, install } = usePWAInstall();
   const [showPwaModal, setShowPwaModal] = useState<boolean>(false);
@@ -125,11 +129,14 @@ export const TopNavbar: React.FC = () => {
     return () => clearTimeout(timer);
   }, [localInput]);
 
-  // Close suggestions on outside click
+  // Close suggestions & tools menu on outside click
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
         setIsSuggestOpen(false);
+      }
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -170,252 +177,221 @@ export const TopNavbar: React.FC = () => {
     navigateTo('search');
   };
 
-  return (
-    <header
-      className={`sticky top-0 z-40 bg-[#070708]/95 backdrop-blur-md border-b border-neutral-800/80 ${
-        isMobile
-          ? 'px-3 py-2.5'
-          : 'px-4 md:px-8 py-3.5'
-      } flex items-center justify-between gap-2 sm:gap-4 md:gap-6 max-w-full overflow-x-clip`}
-    >
-      <div className={`w-full mx-auto flex items-center justify-between gap-2 sm:gap-4 md:gap-6 ${isMobile ? 'max-w-lg' : ''}`}>
-      {/* Zone 1: Wordmark & Mode Switch */}
-      <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0">
-        <button
-          type="button"
-          onClick={() => navigateTo('home')}
-          className="flex items-center gap-2 text-left group whitespace-nowrap shrink-0 focus:outline-none cursor-pointer"
-        >
-          <div className="w-8 h-8 rounded-full bg-black ring-1 ring-white/15 flex items-center justify-center shadow-lg shadow-red-600/30 group-hover:scale-105 transition-transform overflow-hidden">
-            <svg viewBox="0 0 64 64" className="w-7 h-7" aria-hidden="true">
-              <circle cx="32" cy="32" r="28" fill="#EF1D36" />
-              <g transform="rotate(8.5 32 32)" fill="none" stroke="#000000" strokeLinecap="round">
-                <path d="M 15.47 25.41 A 58.8 58.8 0 0 1 48.53 25.41" strokeWidth="4.7" />
-                <path d="M 18.39 33.17 A 54.6 54.6 0 0 1 45.61 33.17" strokeWidth="3.9" />
-                <path d="M 21.25 40.16 A 50.4 50.4 0 0 1 42.75 40.16" strokeWidth="3.25" />
-              </g>
-            </svg>
+  if (isMobile) {
+    return (
+      <header className="sticky top-0 z-40 bg-[#070708]/95 backdrop-blur-md border-b border-neutral-800/80 px-3 py-2.5 flex items-center justify-between gap-2 max-w-full overflow-x-clip">
+        <div className="w-full mx-auto flex items-center justify-between gap-2 max-w-lg">
+          {/* Zone 1: Wordmark & Mode Switch */}
+          <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigateTo('home')}
+              className="flex items-center gap-2 text-left group whitespace-nowrap shrink-0 focus:outline-none cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-full bg-black ring-1 ring-white/15 flex items-center justify-center shadow-lg shadow-red-600/30 group-hover:scale-105 transition-transform overflow-hidden">
+                <svg viewBox="0 0 64 64" className="w-7 h-7" aria-hidden="true">
+                  <circle cx="32" cy="32" r="28" fill="#EF1D36" />
+                  <g transform="rotate(8.5 32 32)" fill="none" stroke="#000000" strokeLinecap="round">
+                    <path d="M 15.47 25.41 A 58.8 58.8 0 0 1 48.53 25.41" strokeWidth="4.7" />
+                    <path d="M 18.39 33.17 A 54.6 54.6 0 0 1 45.61 33.17" strokeWidth="3.9" />
+                    <path d="M 21.25 40.16 A 50.4 50.4 0 0 1 42.75 40.16" strokeWidth="3.25" />
+                  </g>
+                </svg>
+              </div>
+              <div className="flex flex-col">
+                <span className="text-sm sm:text-lg font-black tracking-tight text-white leading-tight">
+                  kaito<span className="text-red-500 font-black">-music</span>
+                </span>
+              </div>
+            </button>
+
+            {/* Audio (音声) / MV (動画) Mode Switcher */}
+            <div className="flex items-center bg-neutral-900/90 border border-neutral-700/80 rounded-full p-0.5 shadow-inner gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPlayerMode('cover')}
+                className={`px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  playerMode === 'cover'
+                    ? 'bg-neutral-800 text-white shadow-sm'
+                    : 'text-neutral-400 hover:text-neutral-200'
+                }`}
+                title="音声・カバーアートモード（通信量節約・BGM再生）"
+              >
+                <Music className="w-3.5 h-3.5" />
+                <span className="hidden">音声</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlayerMode('video');
+                  setVideoLayout('theater');
+                  if (!currentTrack && queue.length > 0) {
+                    playTrack(queue[0]);
+                  }
+                }}
+                className={`px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  playerMode === 'video'
+                    ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-md shadow-red-900/40 ring-1 ring-red-400'
+                    : 'text-neutral-400 hover:text-red-400'
+                }`}
+                title={currentTrack ? 'ミュージックビデオ（MV）モードに切り替え' : 'MVモード（曲を選んでMVを大画面再生）'}
+              >
+                <Tv className="w-3.5 h-3.5 text-red-400" />
+                <span>MV</span>
+                {playerMode === 'video' && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                )}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-col">
-            <span className="text-sm sm:text-lg font-black tracking-tight text-white leading-tight">
+
+          {/* Mobile Right Quick Actions */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigateTo('tools')}
+              aria-label="ツール"
+              title="ツール（動画・ゲーム・マンガ）"
+              className={`px-2 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                activeView === 'tools'
+                  ? 'bg-red-600/20 border-red-500/50 text-red-300'
+                  : 'bg-neutral-900/90 hover:bg-neutral-800 text-neutral-200 border-neutral-800'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5 text-red-400" />
+              <span>ツール</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('search')}
+              aria-label="検索"
+              className="p-2 rounded-full bg-neutral-900/90 hover:bg-neutral-800 text-neutral-200 border border-neutral-800 transition-colors cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNotificationDrawerOpen(true)}
+              title="通知 & アクティビティ"
+              className="relative p-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition-colors shrink-0 cursor-pointer"
+            >
+              <Bell className="w-4 h-4 text-neutral-300" />
+              {unreadNotificationCount > 0 && (
+                <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold ring-2 ring-[#070708] animate-pulse">
+                  {unreadNotificationCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              title={currentUser ? `ログイン中: ${currentUser.username}${currentUser.email ? ` (${currentUser.email})` : ''}` : 'ゲスト利用中 (アカウント登録・ログイン)'}
+              className={`p-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm shrink-0 cursor-pointer border ${
+                currentUser
+                  ? 'bg-neutral-900 hover:bg-neutral-800 text-white border-neutral-700/80'
+                  : 'bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 border-neutral-800'
+              }`}
+            >
+              {currentUser ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  <User className="w-3.5 h-3.5 text-emerald-400" />
+                </>
+              ) : (
+                <User className="w-3.5 h-3.5 text-neutral-400" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDeviceMode('pc')}
+              title="パソコン版表示に切り替え"
+              className="px-2 py-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
+            >
+              <Monitor className="w-3.5 h-3.5 text-red-400" />
+              <span>PC版</span>
+            </button>
+          </div>
+        </div>
+
+        {showPwaModal && (
+          <IOSInstallGuideModal onClose={() => setShowPwaModal(false)} />
+        )}
+      </header>
+    );
+  }
+
+  return (
+    <header className="sticky top-0 z-40 w-full bg-[#070708]/95 backdrop-blur-md border-b border-neutral-800/80">
+      {/* Row 1: Brand + Centered Search Bar (never overflows) + Essential Actions */}
+      <div className="max-w-[1440px] mx-auto px-4 md:px-6 lg:px-8 py-2.5 sm:py-0 sm:h-14 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4">
+        {/* Left: Brand & Audio/MV Toggle */}
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigateTo('home')}
+            className="flex items-center gap-2 text-left group whitespace-nowrap shrink-0 focus:outline-none cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-full bg-black ring-1 ring-white/15 flex items-center justify-center shadow-lg shadow-red-600/30 group-hover:scale-105 transition-transform overflow-hidden">
+              <svg viewBox="0 0 64 64" className="w-7 h-7" aria-hidden="true">
+                <circle cx="32" cy="32" r="28" fill="#EF1D36" />
+                <g transform="rotate(8.5 32 32)" fill="none" stroke="#000000" strokeLinecap="round">
+                  <path d="M 15.47 25.41 A 58.8 58.8 0 0 1 48.53 25.41" strokeWidth="4.7" />
+                  <path d="M 18.39 33.17 A 54.6 54.6 0 0 1 45.61 33.17" strokeWidth="3.9" />
+                  <path d="M 21.25 40.16 A 50.4 50.4 0 0 1 42.75 40.16" strokeWidth="3.25" />
+                </g>
+              </svg>
+            </div>
+            <span className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
               kaito<span className="text-red-500 font-black">-music</span>
             </span>
+          </button>
+
+          {/* Audio (音声) / MV (動画) Mode Switcher */}
+          <div className="flex items-center bg-neutral-900/90 border border-neutral-800 rounded-full p-0.5 gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPlayerMode('cover')}
+              className={`px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                playerMode === 'cover'
+                  ? 'bg-neutral-800 text-white shadow-sm'
+                  : 'text-neutral-400 hover:text-neutral-200'
+              }`}
+              title="音声・カバーアートモード（通信量節約・BGM再生）"
+            >
+              <Music className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">音声</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPlayerMode('video');
+                setVideoLayout('theater');
+                if (!currentTrack && queue.length > 0) {
+                  playTrack(queue[0]);
+                }
+              }}
+              className={`px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
+                playerMode === 'video'
+                  ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-sm'
+                  : 'text-neutral-400 hover:text-red-400'
+              }`}
+              title={currentTrack ? 'ミュージックビデオ（MV）モードに切り替え' : 'MVモード（曲を選んでMVを大画面再生）'}
+            >
+              <Tv className="w-3.5 h-3.5 text-red-400" />
+              <span>MV</span>
+            </button>
           </div>
-        </button>
-
-        {/* Live Online Users Badge (PC mode) */}
-        {isPC && (
-        <button
-          type="button"
-          onClick={() => setAccountModalOpen(true)}
-          title={`現在リアルタイム接続中: ${onlineCount}人（クリックでシステム稼働実績を表示）`}
-          className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-950/50 hover:bg-emerald-900/60 border border-emerald-500/40 hover:border-emerald-400/70 text-emerald-300 transition-all cursor-pointer shadow-sm shadow-emerald-950/40 select-none group"
-        >
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-          </span>
-          <span className="hidden md:inline text-[11px] font-medium text-emerald-300/90 group-hover:text-emerald-200">
-            オンライン
-          </span>
-          <span className="font-extrabold text-white text-xs font-mono">{onlineCount}</span>
-          <span className="text-[10px] text-emerald-400 font-bold">人</span>
-        </button>
-        )}
-
-        {/* Audio (音声) / MV (動画) Mode Switcher */}
-        <div className="flex items-center bg-neutral-900/90 border border-neutral-700/80 rounded-full p-0.5 shadow-inner gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setPlayerMode('cover')}
-            className={`px-2 sm:px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-              playerMode === 'cover'
-                ? 'bg-neutral-800 text-white shadow-sm'
-                : 'text-neutral-400 hover:text-neutral-200'
-            }`}
-            title="音声・カバーアートモード（通信量節約・BGM再生）"
-          >
-            <Music className="w-3.5 h-3.5" />
-            <span className={isPC ? 'inline' : 'hidden'}>音声</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPlayerMode('video');
-              setVideoLayout('theater');
-              if (!currentTrack && queue.length > 0) {
-                playTrack(queue[0]);
-              }
-            }}
-            className={`px-2 sm:px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-              playerMode === 'video'
-                ? 'bg-gradient-to-r from-red-600 to-rose-600 text-white shadow-md shadow-red-900/40 ring-1 ring-red-400'
-                : 'text-neutral-400 hover:text-red-400'
-            }`}
-            title={currentTrack ? 'ミュージックビデオ（MV）モードに切り替え' : 'MVモード（曲を選んでMVを大画面再生）'}
-          >
-            <Tv className="w-3.5 h-3.5 text-red-400" />
-            <span>MV</span>
-            {playerMode === 'video' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-            )}
-          </button>
         </div>
-      </div>
 
-      {/* Zone 2: Navigation Links (PC Mode) */}
-      {isPC && (
-      <nav className="flex items-center gap-3.5 lg:gap-5 text-sm font-medium">
-        <button
-          type="button"
-          onClick={() => navigateTo('home')}
-          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeView === 'home'
-              ? 'text-white font-semibold'
-              : 'text-neutral-400 hover:text-white'
-          }`}
+        {/* Center: Spacious Flexible Search Bar (drops to full-width row on ultra-narrow viewports, centered flex-1 on >=640px) */}
+        <div
+          ref={searchBoxRef}
+          className="relative order-last sm:order-none w-full sm:w-auto sm:flex-1 min-w-0 max-w-xl"
         >
-          ホーム
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            navigateTo('home');
-            setTimeout(() => {
-              const el = document.getElementById('oricon-ranking-section');
-              el?.scrollIntoView({ behavior: 'smooth' });
-            }, 80);
-          }}
-          className="text-red-400 hover:text-red-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer font-medium"
-          title="オリコン週間ランキングへスクロール"
-        >
-          <Crown className="w-3.5 h-3.5 text-red-500" />
-          <span>オリコン</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (libraryTab === 'shared_offline') setLibraryTab('playlists');
-            navigateTo('library');
-          }}
-          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeView === 'library' && libraryTab !== 'shared_offline'
-              ? 'text-white font-semibold'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          ライブラリ
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setLibraryTab('shared_offline');
-            navigateTo('library');
-          }}
-          title="誰でもアップロード・オフライン再生できる共有ライブラリを開く"
-          className={`transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-            activeView === 'library' && libraryTab === 'shared_offline'
-              ? 'text-emerald-400 font-semibold'
-              : 'text-emerald-300/85 hover:text-emerald-300'
-          }`}
-        >
-          <Globe className="w-3.5 h-3.5 text-emerald-400" />
-          <span>共有オフライン</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateTo('party')}
-          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
-            activeView === 'party'
-              ? 'text-red-400 font-bold'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-          <span>同時聴きラウンジ</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateTo('podcasts')}
-          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-            activeView === 'podcasts'
-              ? 'text-emerald-400 font-bold'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          <Podcast className="w-3.5 h-3.5 text-emerald-400" />
-          <span>ポッドキャスト</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setAiPlaylistModalOpen(true)}
-          className="text-amber-300/90 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 font-medium"
-          title="AIプレイリスト / AIラジオを生成"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-          <span>AI選曲</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setDspModalOpen(true)}
-          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-            vocalLevel < 100 || spatialAudio !== 'off' || audioQuality === 'lossless' || audioQuality === 'hires'
-              ? 'text-sky-300 font-bold'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-          title="ハイレゾ / 空間オーディオ / カラオケ(Sing) / DJクロスフェード"
-        >
-          <Sliders className="w-3.5 h-3.5 text-sky-400" />
-          <span>DSP</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateTo('tools')}
-          title="ツール（内蔵サイト13種・動画/ゲーム/マンガ）"
-          className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1 ${
-            activeView === 'tools'
-              ? 'text-red-400 font-bold'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          <Wrench className="w-3.5 h-3.5 text-red-400" />
-          <span>ツール</span>
-        </button>
-      </nav>
-      )}
-
-      {/* Zone 3: Search Bar (PC) or Search trigger (Mobile), Quick Actions */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-        {isMobile && (
-        <>
-        <button
-          type="button"
-          onClick={() => navigateTo('tools')}
-          aria-label="ツール"
-          title="ツール（動画・ゲーム・マンガ）"
-          className={`px-2 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
-            activeView === 'tools'
-              ? 'bg-red-600/20 border-red-500/50 text-red-300'
-              : 'bg-neutral-900/90 hover:bg-neutral-800 text-neutral-200 border-neutral-800'
-          }`}
-        >
-          <Wrench className="w-3.5 h-3.5 text-red-400" />
-          <span>ツール</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => navigateTo('search')}
-          aria-label="検索"
-          className="p-2 rounded-full bg-neutral-900/90 hover:bg-neutral-800 text-neutral-200 border border-neutral-800 transition-colors cursor-pointer"
-        >
-          <Search className="w-4 h-4" />
-        </button>
-        </>
-        )}
-
-        {isPC && (
-        <div ref={searchBoxRef} className="relative w-52 md:w-72">
-          <form onSubmit={handleSearchSubmit} className="relative">
+          <form onSubmit={handleSearchSubmit} className="relative w-full">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
             <input
               type="text"
@@ -426,7 +402,7 @@ export const TopNavbar: React.FC = () => {
               }}
               onFocus={() => setIsSuggestOpen(true)}
               placeholder="楽曲、アーティスト、アルバムを検索..."
-              className="w-full bg-neutral-900/90 text-sm text-white placeholder-neutral-500 pl-9.5 pr-8 py-2 rounded-lg border border-neutral-800 focus:outline-none focus:border-red-500/80 focus:ring-1 focus:ring-red-500/50 transition-colors"
+              className="w-full bg-neutral-900/95 hover:bg-neutral-900 text-sm text-white placeholder-neutral-500 pl-10 pr-9 py-2 rounded-full border border-neutral-700/80 focus:outline-none focus:border-red-500/80 focus:ring-1 focus:ring-red-500/50 transition-colors"
             />
             {localInput && (
               <button
@@ -435,7 +411,8 @@ export const TopNavbar: React.FC = () => {
                   setLocalInput('');
                   setSuggestions([]);
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white p-0.5"
+                aria-label="検索をクリア"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white p-0.5 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -444,10 +421,10 @@ export const TopNavbar: React.FC = () => {
 
           {/* Autocomplete + Search Conversion popover */}
           {isSuggestOpen && (conversions.length > 0 || suggestions.length > 0) && (
-            <div className="absolute left-0 right-0 mt-1.5 bg-[#121214] border border-neutral-800 rounded-lg shadow-2xl py-1 z-50 overflow-hidden">
+            <div className="absolute left-0 right-0 top-full mt-1.5 bg-[#121216] border border-neutral-800 rounded-xl shadow-2xl py-1 z-50 max-h-[65vh] overflow-y-auto">
               {conversions.length > 0 && (
                 <>
-                  <div className="px-3 py-1 text-[11px] font-medium text-red-400 uppercase tracking-wider">
+                  <div className="px-3.5 py-1 text-[11px] font-medium text-red-400 uppercase tracking-wider">
                     検索変換
                   </div>
                   {conversions.map((conv) => (
@@ -468,7 +445,7 @@ export const TopNavbar: React.FC = () => {
               )}
               {suggestions.length > 0 && (
                 <>
-                  <div className="px-3 py-1 text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                  <div className="px-3.5 py-1 text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
                     検索候補
                   </div>
                   {suggestions
@@ -480,7 +457,7 @@ export const TopNavbar: React.FC = () => {
                         onClick={() => handleSelectSuggestion(item)}
                         className="w-full text-left px-3.5 py-2 text-sm text-neutral-200 hover:bg-neutral-800/70 hover:text-white flex items-center gap-2.5 transition-colors cursor-pointer"
                       >
-                        <Search className="w-3.5 h-3.5 text-neutral-500" />
+                        <Search className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
                         <span className="truncate">{item}</span>
                       </button>
                     ))}
@@ -489,225 +466,375 @@ export const TopNavbar: React.FC = () => {
             </div>
           )}
         </div>
-        )}
 
-        {isPC && (
-        <>
-        {/* Real Stats Pill (オンライン人数 & 総アクセス回数 & アカウント数 - 偽はいらん) */}
-        <button
-          type="button"
-          onClick={() => setAccountModalOpen(true)}
-          title="システム稼働状況: リアルタイムオンライン人数・総アクセス回数・登録アカウント数（クリックで詳細）"
-          className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-neutral-900/80 border border-neutral-800 text-neutral-300 hover:text-white hover:border-neutral-700 transition-colors cursor-pointer text-xs font-mono"
-        >
-          <span className="flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-neutral-400">オンライン</span>
-            <span className="font-bold text-emerald-400">{onlineCount}人</span>
-          </span>
-          <span className="text-neutral-600">/</span>
-          <span className="flex items-center gap-1">
-            <span className="text-neutral-400">アクセス</span>
-            <span className="font-bold text-white">{stats.totalAccessCount.toLocaleString()}</span>
-          </span>
-          <span className="text-neutral-600">/</span>
-          <span className="flex items-center gap-1">
-            <span className="text-neutral-400">アカウント</span>
-            <span className="font-bold text-neutral-200">{stats.totalAccountsCount.toLocaleString()}</span>
-          </span>
-        </button>
-
-        {/* Intro Quiz Button */}
-        <button
-          type="button"
-          onClick={() => setQuizModalOpen(true)}
-          title="イントロ当て音楽クイズ（全5問・早押し対戦）"
-          className="hidden lg:flex px-2.5 sm:px-3 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-amber-200 border border-amber-500/30 rounded-lg text-xs font-semibold items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
-        >
-          <Trophy className="w-3.5 h-3.5 text-amber-400" />
-          <span>クイズ</span>
-        </button>
-
-        {/* Music Taste Matching Button */}
-        <button
-          type="button"
-          onClick={() => setMatchModalOpen(true)}
-          title="音楽の好みの近さ マッチング診断"
-          className="hidden xl:flex px-2.5 sm:px-3 py-2 bg-pink-500/10 hover:bg-pink-500/20 text-pink-300 hover:text-pink-200 border border-pink-500/30 rounded-lg text-xs font-semibold items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-pink-400" />
-          <span>好み診断</span>
-        </button>
-
-        {/* Collab Playlist Button */}
-        <button
-          type="button"
-          onClick={() => setCollabModalOpen(true)}
-          title="共同編集プレイリスト（友達とリアルタイム作成）"
-          className="hidden xl:flex px-2.5 sm:px-3 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 hover:text-emerald-200 border border-emerald-500/30 rounded-lg text-xs font-semibold items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
-        >
-          <Users className="w-3.5 h-3.5 text-emerald-400" />
-          <span>共同作成</span>
-        </button>
-        </>
-        )}
-
-        {/* Social Notification Bell with live unread badge */}
-        <button
-          type="button"
-          onClick={() => setNotificationDrawerOpen(true)}
-          title="通知 & アクティビティ"
-          className="relative p-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition-colors shrink-0 cursor-pointer"
-        >
-          <Bell className="w-4 h-4 text-neutral-300" />
-          {unreadNotificationCount > 0 && (
-            <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold ring-2 ring-[#070708] animate-pulse">
-              {unreadNotificationCount}
-            </span>
-          )}
-        </button>
-
-        {/* PWA App Install Quick Action */}
-        {!isInstalled && isPC && (
+        {/* Right: Clean Compact Actions + Tools Menu Popover */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Quick Direct Actions on Wide Desktop (xl+) */}
           <button
             type="button"
-            onClick={handlePwaClick}
-            title="ホーム画面に追加してアプリ化（バックグラウンド再生安定化）"
-            className="flex px-2.5 sm:px-3 py-2 bg-gradient-to-r from-red-600/20 to-rose-600/20 hover:from-red-600/30 hover:to-rose-600/30 text-rose-300 hover:text-white border border-rose-500/40 rounded-lg text-xs font-bold items-center gap-1.5 transition-all shrink-0 cursor-pointer shadow-sm shadow-rose-950/40"
+            onClick={() => setImportModalOpen(true)}
+            title="YouTube / Spotify プレイリストURLを一括インポート"
+            className="hidden xl:flex px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 rounded-lg text-xs font-semibold items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Smartphone className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
-            <span>アプリ化</span>
+            <Link2 className="w-3.5 h-3.5 text-red-400" />
+            <span>URLインポート</span>
           </button>
-        )}
 
-        {/* Spotify Wrapped & Listening Analytics Quick Action */}
-        {isPC && (
-        <button
-          type="button"
-          onClick={() => setWrappedModalOpen(true)}
-          title="Spotify Wrapped & リスニング分析（あなたの再生履歴と年間統計）"
-          className="flex px-2.5 sm:px-3 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-200 hover:text-white border border-red-500/30 rounded-lg text-xs font-bold items-center gap-1.5 transition-all shrink-0 cursor-pointer shadow-sm shadow-red-950/40"
-        >
-          <BarChart2 className="w-3.5 h-3.5 text-red-400" />
-          <span className="hidden md:inline">Wrapped</span>
-        </button>
-        )}
+          <button
+            type="button"
+            onClick={() => openFreemakeModal(currentTrack)}
+            title="Freemake ダウンロード & 形式変換 (MP3/M4A/FLAC/WAV/MP4)"
+            className="hidden xl:flex px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-800 rounded-lg text-xs font-semibold items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-400" />
+            <span>ダウンロード</span>
+          </button>
 
-        {/* Account Status Button */}
-        <button
-          type="button"
-          onClick={() => setAccountModalOpen(true)}
-          title={currentUser ? `ログイン中: ${currentUser.username}${currentUser.email ? ` (${currentUser.email})` : ''}` : 'ゲスト利用中 (アカウント登録・ログイン)'}
-          className={`p-2 ${isPC ? 'px-3 py-2' : ''} rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm shrink-0 cursor-pointer border ${
-            currentUser
-              ? 'bg-neutral-900 hover:bg-neutral-800 text-white border-neutral-700/80'
-              : 'bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 border-neutral-800'
-          }`}
-        >
-          {currentUser ? (
-            <>
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <User className="w-3.5 h-3.5 text-emerald-400" />
-              {isPC && (
-                <span className="font-mono truncate max-w-[110px]">
+          {/* Notification Bell */}
+          <button
+            type="button"
+            onClick={() => setNotificationDrawerOpen(true)}
+            title="通知 & アクティビティ"
+            aria-label="通知"
+            className="relative p-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition-colors shrink-0 cursor-pointer"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotificationCount > 0 && (
+              <span className="absolute -top-1 -right-1 px-1.5 py-0.2 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold ring-2 ring-[#070708]">
+                {unreadNotificationCount}
+              </span>
+            )}
+          </button>
+
+          {/* Organized Features & Settings Menu Popover */}
+          <div className="relative shrink-0" ref={moreMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              title="各種機能・統計・設定メニュー"
+              className={`px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
+                moreMenuOpen
+                  ? 'bg-neutral-800 text-white border-neutral-700'
+                  : 'bg-neutral-900/90 hover:bg-neutral-800 text-neutral-200 border-neutral-800'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-red-400" />
+              <span className="hidden md:inline">メニュー</span>
+              <ChevronDown className="w-3.5 h-3.5 text-neutral-400 hidden sm:inline" />
+            </button>
+
+            {moreMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 w-72 sm:w-80 max-w-[calc(100vw-24px)] max-h-[78vh] overflow-y-auto rounded-2xl bg-[#121216]/98 backdrop-blur-xl border border-white/10 shadow-2xl p-3 z-50 space-y-3 text-xs">
+                {/* Real Live Stats Summary */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setAccountModalOpen(true);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-900/90 hover:bg-neutral-800 border border-neutral-800 flex items-center justify-between gap-2 transition-colors cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2 text-neutral-300">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                    <span>オンライン <strong className="text-white font-mono tabular-nums">{onlineCount}人</strong></span>
+                  </span>
+                  <span className="text-[11px] text-neutral-400 font-mono tabular-nums">
+                    {stats.totalAccessCount.toLocaleString()}アクセス · {stats.totalAccountsCount.toLocaleString()}名
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setImportModalOpen(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <Link2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span className="truncate">URLインポート</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      openFreemakeModal(currentTrack);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <Download className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="truncate">Freemake DL</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setQuizModalOpen(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">イントロクイズ</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setMatchModalOpen(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+                    <span className="truncate">好み診断</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setCollabModalOpen(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <Users className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="truncate">共同作成</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setWrappedModalOpen(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <BarChart2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span className="truncate">Wrapped分析</span>
+                  </button>
+
+                  {!isInstalled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        handlePwaClick();
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <span className="truncate">アプリ化</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setSettingsModalOpen(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-neutral-300 shrink-0" />
+                    <span className="truncate">設定</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setTermsModalOpen(true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800/80 text-neutral-200 flex items-center gap-2 cursor-pointer text-left"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                    <span className="truncate">利用規約</span>
+                  </button>
+
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setAdminModalOpen(true);
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 flex items-center gap-2 cursor-pointer text-left font-bold"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="truncate">管理者</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Account Button */}
+          <button
+            type="button"
+            onClick={() => setAccountModalOpen(true)}
+            title={currentUser ? `ログイン中: ${currentUser.username}${currentUser.email ? ` (${currentUser.email})` : ''}` : 'ゲスト利用中 (アカウント登録・ログイン)'}
+            className={`px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 cursor-pointer border whitespace-nowrap ${
+              currentUser
+                ? 'bg-neutral-900 hover:bg-neutral-800 text-white border-neutral-700/80'
+                : 'bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 border-neutral-800'
+            }`}
+          >
+            {currentUser ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                <User className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="hidden lg:inline font-mono truncate max-w-[100px]">
                   {currentUser.username}
                 </span>
-              )}
-            </>
-          ) : (
-            <>
-              <User className="w-3.5 h-3.5 text-neutral-400" />
-              {isPC && <span>アカウント</span>}
-            </>
-          )}
-        </button>
+              </>
+            ) : (
+              <>
+                <User className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                <span className="hidden lg:inline">アカウント</span>
+              </>
+            )}
+          </button>
 
-        {/* Master Admin Console Button */}
-        {isAdmin && isPC && (
+          {/* Mobile / PC Edition Quick Switcher */}
           <button
             type="button"
-            onClick={() => setAdminModalOpen(true)}
-            title="管理者コンソールを開く (マスター認証済み)"
-            className="flex px-2.5 sm:px-3 py-2 rounded-lg text-xs font-bold items-center gap-1.5 transition-all shadow-sm shrink-0 cursor-pointer bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40"
+            onClick={() => setDeviceMode('mobile')}
+            title="スマホ版表示に切り替え"
+            className="px-2.5 py-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden md:inline">管理者</span>
+            <Smartphone className="w-3.5 h-3.5 text-red-400" />
+            <span className="hidden md:inline">スマホ版</span>
           </button>
-        )}
-
-        {/* Global One-Click URL Import Button */}
-        {isPC && (
-        <button
-          type="button"
-          onClick={() => setImportModalOpen(true)}
-          title="YouTube / Spotify プレイリストURLを一括インポート"
-          className="flex px-3 py-2 bg-red-600/20 hover:bg-red-600/30 text-red-200 hover:text-white border border-red-500/30 rounded-lg text-xs font-semibold items-center gap-1.5 transition-all shadow-sm shrink-0 cursor-pointer"
-        >
-          <Link2 className="w-3.5 h-3.5 text-red-400" />
-          <span className="hidden lg:inline">URLインポート</span>
-        </button>
-        )}
-
-        {/* Freemake Audio/Video Downloader & Converter */}
-        {isPC && (
-        <button
-          type="button"
-          onClick={() => openFreemakeModal(currentTrack)}
-          title="Freemake ダウンロード & 形式変換 (MP3/M4A/FLAC/WAV/MP4)"
-          className="flex px-2.5 sm:px-3 py-2 bg-sky-600/15 hover:bg-sky-600/25 text-sky-300 hover:text-white border border-sky-500/35 rounded-lg text-xs font-semibold items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5 text-sky-400" />
-          <span className="hidden lg:inline">Freemake</span>
-        </button>
-        )}
-
-        {/* Terms of Service Button */}
-        {isPC && (
-        <button
-          type="button"
-          onClick={() => setTermsModalOpen(true)}
-          title="利用規約・DM監査規程・プライバシーポリシー"
-          className="hidden lg:flex px-2.5 sm:px-3 py-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-400 hover:text-white border border-neutral-800 rounded-lg text-xs font-medium items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <FileText className="w-3.5 h-3.5 text-neutral-400" />
-          <span className="hidden xl:inline">利用規約</span>
-        </button>
-        )}
-
-        {/* Settings Modal Button (PC) */}
-        {isPC && (
-        <button
-          type="button"
-          onClick={() => setSettingsModalOpen(true)}
-          title="設定"
-          aria-label="設定を開く"
-          className="p-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg transition-colors shrink-0 cursor-pointer"
-        >
-          <Settings className="w-4 h-4 text-neutral-300" />
-        </button>
-        )}
-
-        {/* Mobile / PC Edition Quick Switcher */}
-        <button
-          type="button"
-          onClick={() => setDeviceMode(isPC ? 'mobile' : 'pc')}
-          title={isPC ? 'スマホ版表示に切り替え' : 'パソコン版表示に切り替え'}
-          className="px-2 sm:px-2.5 py-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
-        >
-          {isPC ? (
-            <>
-              <Smartphone className="w-3.5 h-3.5 text-red-400" />
-              <span className="hidden lg:inline">スマホ版</span>
-            </>
-          ) : (
-            <>
-              <Monitor className="w-3.5 h-3.5 text-red-400" />
-              <span>PC版</span>
-            </>
-          )}
-        </button>
+        </div>
       </div>
-      </div>
+
+      {/* Row 2: Clean Horizontally Scrollable Navigation Bar (Zero Overflow, Clean Readability) */}
+      <nav
+        aria-label="メインナビゲーション"
+        className="border-t border-white/[0.06] bg-[#070708]/80"
+      >
+        <div className="max-w-[1440px] mx-auto px-4 md:px-6 lg:px-8 flex items-center gap-1 sm:gap-1.5 py-1.5 overflow-x-auto scrollbar-none text-[13px] font-medium">
+          <button
+            type="button"
+            onClick={() => navigateTo('home')}
+            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeView === 'home'
+                ? 'bg-white/10 text-white font-semibold'
+                : 'text-neutral-400 hover:text-white hover:bg-white/[0.04]'
+            }`}
+          >
+            ホーム
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              navigateTo('home');
+              setTimeout(() => {
+                const el = document.getElementById('oricon-ranking-section');
+                el?.scrollIntoView({ behavior: 'smooth' });
+              }, 80);
+            }}
+            className="px-3 py-1.5 rounded-lg text-neutral-300 hover:text-white hover:bg-white/[0.04] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
+            title="オリコン週間ランキングへスクロール"
+          >
+            <Crown className="w-3.5 h-3.5 text-red-500" />
+            <span>オリコン</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (libraryTab === 'shared_offline') setLibraryTab('playlists');
+              navigateTo('library');
+            }}
+            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeView === 'library' && libraryTab !== 'shared_offline'
+                ? 'bg-white/10 text-white font-semibold'
+                : 'text-neutral-400 hover:text-white hover:bg-white/[0.04]'
+            }`}
+          >
+            ライブラリ
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLibraryTab('shared_offline');
+              navigateTo('library');
+            }}
+            title="誰でもアップロード・オフライン再生できる共有ライブラリを開く"
+            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              activeView === 'library' && libraryTab === 'shared_offline'
+                ? 'bg-emerald-500/15 text-emerald-300 font-semibold'
+                : 'text-neutral-400 hover:text-emerald-300 hover:bg-white/[0.04]'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5 text-emerald-400" />
+            <span>共有オフライン</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateTo('party')}
+            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+              activeView === 'party'
+                ? 'bg-red-500/15 text-red-300 font-semibold'
+                : 'text-neutral-400 hover:text-white hover:bg-white/[0.04]'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5 text-red-500" />
+            <span>同時聴きラウンジ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateTo('podcasts')}
+            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+              activeView === 'podcasts'
+                ? 'bg-emerald-500/15 text-emerald-300 font-semibold'
+                : 'text-neutral-400 hover:text-white hover:bg-white/[0.04]'
+            }`}
+          >
+            <Podcast className="w-3.5 h-3.5 text-emerald-400" />
+            <span>ポッドキャスト</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAiPlaylistModalOpen(true)}
+            className="px-3 py-1.5 rounded-lg text-neutral-300 hover:text-amber-200 hover:bg-white/[0.04] transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
+            title="AIプレイリスト / AIラジオを生成"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>AI選曲</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDspModalOpen(true)}
+            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+              vocalLevel < 100 || spatialAudio !== 'off' || audioQuality === 'lossless' || audioQuality === 'hires'
+                ? 'bg-sky-500/15 text-sky-300 font-semibold'
+                : 'text-neutral-400 hover:text-white hover:bg-white/[0.04]'
+            }`}
+            title="ハイレゾ / 空間オーディオ / カラオケ(Sing) / DJクロスフェード"
+          >
+            <Sliders className="w-3.5 h-3.5 text-sky-400" />
+            <span>DSP</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateTo('tools')}
+            title="ツール（内蔵サイト13種・動画/ゲーム/マンガ）"
+            className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+              activeView === 'tools'
+                ? 'bg-red-500/15 text-red-300 font-semibold'
+                : 'text-neutral-400 hover:text-white hover:bg-white/[0.04]'
+            }`}
+          >
+            <Wrench className="w-3.5 h-3.5 text-red-400" />
+            <span>ツール</span>
+          </button>
+        </div>
+      </nav>
 
       {showPwaModal && (
         <IOSInstallGuideModal onClose={() => setShowPwaModal(false)} />

@@ -324,7 +324,7 @@ export const MoodRecommendationSection: React.FC = () => {
         <label className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2.5 block">
           1. 今の気分
         </label>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {MOODS.map((mood) => {
             const isSelected = selectedMood === mood.id;
             const Icon = mood.icon;
