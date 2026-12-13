@@ -628,3 +628,679 @@ export async function embedMetadataAndCoverFile(
   }
   return false;
 }
+
+// ---------- Pure-Node Media Probing & Embedded Metadata/Cover Reader (No FFmpeg/FFprobe) ----------
+
+export interface Mp4BasicInfo {
+  isMp4: boolean;
+  durationSec: number;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  videoCodec: string | null;
+  videoHeight: number;
+}
+
+export interface BasicProbedMediaInfo {
+  durationSec: number;
+  hasVideo: boolean;
+  videoCodec: string | null;
+  videoHeight: number;
+  hasAudio: boolean;
+}
+
+export interface EmbeddedTagsAndCover {
+  title?: string;
+  artist?: string;
+  album?: string;
+  cover?: CoverImageAsset;
+}
+
+function parseMp4BoxesForgiving(buf: Buffer, start: number, end: number): Mp4Box[] {
+  const boxes: Mp4Box[] = [];
+  let pos = start;
+  while (pos + 8 <= end) {
+    const rawSize = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    let headerSize = 8;
+    let size = rawSize;
+
+    if (rawSize === 1) {
+      if (pos + 16 > end) break;
+      const bigSize = Number(buf.readBigUInt64BE(pos + 8));
+      if (!Number.isFinite(bigSize) || bigSize < 16) break;
+      size = bigSize;
+      headerSize = 16;
+    } else if (rawSize === 0) {
+      size = end - pos;
+    } else if (rawSize < 8) {
+      break;
+    }
+
+    if (pos + size > end) break;
+    boxes.push({ type, start: pos, headerSize, size });
+    pos += size;
+  }
+  return boxes;
+}
+
+async function readMp4MoovBufferFromFile(filePath: string): Promise<{ isMp4: boolean; moov: Buffer | null }> {
+  let fh: fs.promises.FileHandle | null = null;
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (stat.size < 16) return { isMp4: false, moov: null };
+
+    fh = await fs.promises.open(filePath, 'r');
+    const hdr = Buffer.alloc(16);
+    const { bytesRead } = await fh.read(hdr, 0, 16, 0);
+    if (bytesRead < 12 || hdr.toString('ascii', 4, 8) !== 'ftyp') {
+      return { isMp4: false, moov: null };
+    }
+
+    let pos = 0;
+    let steps = 0;
+    while (pos + 8 <= stat.size && steps < 64) {
+      steps++;
+      const { bytesRead: br } = await fh.read(hdr, 0, 16, pos);
+      if (br < 8) break;
+      const rawSize = hdr.readUInt32BE(0);
+      const type = hdr.toString('latin1', 4, 8);
+      let boxSize = rawSize;
+      if (rawSize === 1) {
+        if (br < 16) break;
+        const big = Number(hdr.readBigUInt64BE(8));
+        if (!Number.isFinite(big) || big < 16) break;
+        boxSize = big;
+      } else if (rawSize === 0) {
+        boxSize = stat.size - pos;
+      } else if (rawSize < 8) {
+        break;
+      }
+
+      if (type === 'moov') {
+        if (boxSize > 24 * 1024 * 1024 || pos + boxSize > stat.size) {
+          return { isMp4: true, moov: null };
+        }
+        const moovBuf = Buffer.alloc(boxSize);
+        let offset = 0;
+        while (offset < boxSize) {
+          const res = await fh.read(moovBuf, offset, boxSize - offset, pos + offset);
+          if (res.bytesRead <= 0) break;
+          offset += res.bytesRead;
+        }
+        return { isMp4: true, moov: offset >= 16 ? moovBuf.subarray(0, offset) : null };
+      }
+
+      pos += boxSize;
+    }
+
+    return { isMp4: true, moov: null };
+  } catch {
+    return { isMp4: false, moov: null };
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+}
+
+function inspectMp4MoovBuffer(moovBuf: Buffer): Omit<Mp4BasicInfo, 'isMp4'> {
+  const result = {
+    durationSec: 0,
+    hasVideo: false,
+    hasAudio: false,
+    videoCodec: null as string | null,
+    videoHeight: 0,
+  };
+
+  if (moovBuf.length < 16) return result;
+  const headerSize = moovBuf.readUInt32BE(0) === 1 ? 16 : 8;
+  const moovChildren = parseMp4BoxesForgiving(moovBuf, headerSize, moovBuf.length);
+
+  for (const child of moovChildren) {
+    const cStart = child.start + child.headerSize;
+    const cEnd = child.start + child.size;
+
+    if (child.type === 'mvhd' && cEnd - cStart >= 20) {
+      const version = moovBuf[cStart];
+      if (version === 1 && cEnd - cStart >= 32) {
+        const timescale = moovBuf.readUInt32BE(cStart + 20);
+        const duration = Number(moovBuf.readBigUInt64BE(cStart + 24));
+        if (timescale > 0 && duration > 0) {
+          result.durationSec = Math.round(duration / timescale);
+        }
+      } else {
+        const timescale = moovBuf.readUInt32BE(cStart + 12);
+        const duration = moovBuf.readUInt32BE(cStart + 16);
+        if (timescale > 0 && duration > 0) {
+          result.durationSec = Math.round(duration / timescale);
+        }
+      }
+    } else if (child.type === 'trak') {
+      const trakChildren = parseMp4BoxesForgiving(moovBuf, cStart, cEnd);
+      let trackHandler = '';
+      let trackHeight = 0;
+      let trackCodec: string | null = null;
+
+      for (const tc of trakChildren) {
+        const tcStart = tc.start + tc.headerSize;
+        const tcEnd = tc.start + tc.size;
+        if (tc.type === 'tkhd' && tcEnd - tcStart >= 84) {
+          const version = moovBuf[tcStart];
+          const hOff = version === 1 ? tcStart + 92 : tcStart + 80;
+          if (hOff + 4 <= tcEnd) {
+            const hFixed = moovBuf.readUInt32BE(hOff);
+            const hPx = Math.round(hFixed / 65536);
+            if (hPx > 0 && hPx <= 8192) trackHeight = hPx;
+          }
+        } else if (tc.type === 'mdia') {
+          const mdiaChildren = parseMp4BoxesForgiving(moovBuf, tcStart, tcEnd);
+          for (const mc of mdiaChildren) {
+            const mcStart = mc.start + mc.headerSize;
+            const mcEnd = mc.start + mc.size;
+            if (mc.type === 'hdlr' && mcEnd - mcStart >= 12) {
+              trackHandler = moovBuf.toString('latin1', mcStart + 8, mcStart + 12);
+            } else if (mc.type === 'minf') {
+              const minfChildren = parseMp4BoxesForgiving(moovBuf, mcStart, mcEnd);
+              const stbl = minfChildren.find((b) => b.type === 'stbl');
+              if (stbl) {
+                const stblChildren = parseMp4BoxesForgiving(
+                  moovBuf,
+                  stbl.start + stbl.headerSize,
+                  stbl.start + stbl.size
+                );
+                const stsd = stblChildren.find((b) => b.type === 'stsd');
+                if (stsd && stsd.size >= 24) {
+                  const stsdDataStart = stsd.start + stsd.headerSize + 8;
+                  if (stsdDataStart + 8 <= stsd.start + stsd.size) {
+                    const entryFourcc = moovBuf
+                      .toString('latin1', stsdDataStart + 4, stsdDataStart + 8)
+                      .toLowerCase();
+                    if (entryFourcc) trackCodec = entryFourcc;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (trackHandler === 'vide') {
+        result.hasVideo = true;
+        if (trackHeight > result.videoHeight) result.videoHeight = trackHeight;
+        if (!result.videoCodec && trackCodec) {
+          if (trackCodec.startsWith('avc') || trackCodec === 'h264') result.videoCodec = 'h264';
+          else if (trackCodec.startsWith('hev') || trackCodec.startsWith('hvc')) result.videoCodec = 'hevc';
+          else if (trackCodec.startsWith('vp09')) result.videoCodec = 'vp9';
+          else if (trackCodec.startsWith('av01')) result.videoCodec = 'av1';
+          else result.videoCodec = trackCodec;
+        }
+      } else if (trackHandler === 'soun') {
+        result.hasAudio = true;
+      }
+    }
+  }
+
+  return result;
+}
+
+export async function inspectMp4File(filePath: string): Promise<Mp4BasicInfo> {
+  const { isMp4, moov } = await readMp4MoovBufferFromFile(filePath);
+  if (!isMp4) {
+    return { isMp4: false, durationSec: 0, hasVideo: false, hasAudio: false, videoCodec: null, videoHeight: 0 };
+  }
+  if (!moov) {
+    return { isMp4: true, durationSec: 0, hasVideo: false, hasAudio: true, videoCodec: null, videoHeight: 0 };
+  }
+  return { isMp4: true, ...inspectMp4MoovBuffer(moov) };
+}
+
+function getId3v2EndOffset(buf: Buffer): number {
+  if (
+    buf.length >= 10 &&
+    buf[0] === 0x49 &&
+    buf[1] === 0x44 &&
+    buf[2] === 0x33 &&
+    buf[6] < 0x80 &&
+    buf[7] < 0x80 &&
+    buf[8] < 0x80 &&
+    buf[9] < 0x80
+  ) {
+    const tagSize = decodeSynchsafeInt(buf, 6);
+    const hasFooter = (buf[5] & 0x10) !== 0;
+    return Math.min(buf.length, 10 + tagSize + (hasFooter ? 10 : 0));
+  }
+  return 0;
+}
+
+function parseMpegAudioDurationFromFile(buf: Buffer, fileSize: number, audioStart: number): number {
+  const MPEG1_L3_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+  const MPEG2_L3_BITRATES = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+  const MPEG1_SR = [44100, 48000, 32000, 0];
+  const MPEG2_SR = [22050, 24000, 16000, 0];
+  const MPEG25_SR = [11025, 12000, 8000, 0];
+
+  const scanLimit = Math.min(buf.length - 4, audioStart + 32768);
+  for (let i = Math.max(0, audioStart); i <= scanLimit; i++) {
+    if (buf[i] !== 0xff || (buf[i + 1] & 0xe0) !== 0xe0) continue;
+    const versionBits = (buf[i + 1] >> 3) & 0x03;
+    const layerBits = (buf[i + 1] >> 1) & 0x03;
+    if (versionBits === 1 || layerBits === 0) continue; // reserved
+    const bitrateIdx = (buf[i + 2] >> 4) & 0x0f;
+    const srIdx = (buf[i + 2] >> 2) & 0x03;
+    if (bitrateIdx === 0 || bitrateIdx === 15 || srIdx === 3) continue;
+
+    const isMpeg1 = versionBits === 3;
+    const srTable = isMpeg1 ? MPEG1_SR : versionBits === 2 ? MPEG2_SR : MPEG25_SR;
+    const sampleRate = srTable[srIdx];
+    const bitrateKbps =
+      layerBits === 1
+        ? (isMpeg1 ? MPEG1_L3_BITRATES[bitrateIdx] : MPEG2_L3_BITRATES[bitrateIdx])
+        : isMpeg1
+        ? MPEG1_L3_BITRATES[bitrateIdx]
+        : MPEG2_L3_BITRATES[bitrateIdx];
+    if (!sampleRate || !bitrateKbps) continue;
+
+    // Check Xing / Info VBR header for exact frame count
+    const channelMode = (buf[i + 3] >> 6) & 0x03;
+    const sideInfoSize = isMpeg1 ? (channelMode === 3 ? 17 : 32) : channelMode === 3 ? 9 : 17;
+    const xingOff = i + 4 + sideInfoSize;
+    if (xingOff + 12 <= buf.length) {
+      const xingTag = buf.toString('ascii', xingOff, xingOff + 4);
+      if (xingTag === 'Xing' || xingTag === 'Info') {
+        const flags = buf.readUInt32BE(xingOff + 4);
+        if ((flags & 0x01) !== 0 && xingOff + 12 <= buf.length) {
+          const totalFrames = buf.readUInt32BE(xingOff + 8);
+          const samplesPerFrame = layerBits === 3 ? 384 : isMpeg1 ? 1152 : 576;
+          if (totalFrames > 0) {
+            return Math.round((totalFrames * samplesPerFrame) / sampleRate);
+          }
+        }
+      }
+    }
+
+    const audioBytes = Math.max(0, fileSize - i);
+    return Math.round((audioBytes * 8) / (bitrateKbps * 1000));
+  }
+  return 0;
+}
+
+export async function probeMediaBasicFromFile(filePath: string): Promise<BasicProbedMediaInfo> {
+  const fallback: BasicProbedMediaInfo = {
+    durationSec: 0,
+    hasVideo: false,
+    videoCodec: null,
+    videoHeight: 0,
+    hasAudio: true,
+  };
+
+  let fh: fs.promises.FileHandle | null = null;
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (stat.size < 12) return fallback;
+
+    fh = await fs.promises.open(filePath, 'r');
+    const headLen = Math.min(stat.size, 256 * 1024);
+    const head = Buffer.alloc(headLen);
+    const { bytesRead } = await fh.read(head, 0, headLen, 0);
+    const buf = head.subarray(0, bytesRead);
+
+    // 1. MP4 / M4A (`ftyp`)
+    if (bytesRead >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') {
+      await fh.close();
+      fh = null;
+      const mp4 = await inspectMp4File(filePath);
+      return {
+        durationSec: mp4.durationSec,
+        hasVideo: mp4.hasVideo,
+        videoCodec: mp4.videoCodec,
+        videoHeight: mp4.videoHeight,
+        hasAudio: mp4.hasAudio || !mp4.hasVideo,
+      };
+    }
+
+    // 2. FLAC (`fLaC`)
+    if (bytesRead >= 42 && buf.toString('ascii', 0, 4) === 'fLaC') {
+      const blockType = buf[4] & 0x7f;
+      if (blockType === 0) {
+        const sr = (buf[18] << 12) | (buf[19] << 4) | (buf[20] >> 4);
+        const totalSamplesHi = buf[21] & 0x0f;
+        const totalSamplesLo = buf.readUInt32BE(22);
+        const totalSamples = totalSamplesHi * 0x100000000 + totalSamplesLo;
+        const durationSec = sr > 0 && totalSamples > 0 ? Math.round(totalSamples / sr) : 0;
+        return { durationSec, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
+      }
+    }
+
+    // 3. WAV (`RIFF`..`WAVE`)
+    if (bytesRead >= 44 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE') {
+      let pos = 12;
+      let byteRate = 0;
+      let dataSize = 0;
+      while (pos + 8 <= bytesRead) {
+        const cid = buf.toString('ascii', pos, pos + 4);
+        const cSize = buf.readUInt32LE(pos + 4);
+        if (cid === 'fmt ' && pos + 20 <= bytesRead) {
+          byteRate = buf.readUInt32LE(pos + 16);
+        } else if (cid === 'data') {
+          dataSize = cSize;
+          break;
+        }
+        pos += 8 + cSize + (cSize % 2);
+      }
+      const durationSec = byteRate > 0 && dataSize > 0 ? Math.round(dataSize / byteRate) : 0;
+      return { durationSec, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
+    }
+
+    // 4. Ogg Opus / Vorbis (`OggS`)
+    if (bytesRead >= 32 && buf.toString('ascii', 0, 4) === 'OggS') {
+      let sampleRate = 48000;
+      const vorbisIdx = buf.indexOf('vorbis');
+      if (vorbisIdx !== -1 && vorbisIdx + 12 <= bytesRead) {
+        const sr = buf.readUInt32LE(vorbisIdx + 7);
+        if (sr > 0 && sr <= 192000) sampleRate = sr;
+      }
+      const tailStart = Math.max(0, stat.size - 65536);
+      const tailLen = stat.size - tailStart;
+      const tail = Buffer.alloc(tailLen);
+      const tr = await fh.read(tail, 0, tailLen, tailStart);
+      const tBuf = tail.subarray(0, tr.bytesRead);
+      let durationSec = 0;
+      for (let idx = tBuf.length - 14; idx >= 0; idx--) {
+        if (tBuf[idx] === 0x4f && tBuf[idx + 1] === 0x67 && tBuf[idx + 2] === 0x67 && tBuf[idx + 3] === 0x53) {
+          const granule = Number(tBuf.readBigUInt64LE(idx + 6));
+          if (Number.isFinite(granule) && granule > 0 && sampleRate > 0) {
+            durationSec = Math.round(granule / sampleRate);
+            break;
+          }
+        }
+      }
+      return { durationSec, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
+    }
+
+    // 5. ADTS AAC vs MP3
+    const id3End = getId3v2EndOffset(buf);
+    if (id3End > 0 || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) {
+      let probeSlice = buf;
+      let startOff = id3End;
+      if (id3End >= bytesRead && id3End < stat.size) {
+        const extraLen = Math.min(32768, stat.size - id3End);
+        probeSlice = Buffer.alloc(extraLen);
+        const er = await fh.read(probeSlice, 0, extraLen, id3End);
+        probeSlice = probeSlice.subarray(0, er.bytesRead);
+        startOff = 0;
+      }
+      if (probeSlice.length >= 4 && probeSlice[startOff] === 0xff && (probeSlice[startOff + 1] & 0xf6) === 0xf0) {
+        // ADTS AAC stream: estimate bitrate from first ~20 frames
+        let pos = startOff;
+        let frames = 0;
+        let frameBytes = 0;
+        let sampleRate = 44100;
+        const ADTS_SR = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+        while (pos + 7 <= probeSlice.length && frames < 40) {
+          if (probeSlice[pos] !== 0xff || (probeSlice[pos + 1] & 0xf6) !== 0xf0) break;
+          const srIdx = (probeSlice[pos + 2] >> 2) & 0x0f;
+          if (ADTS_SR[srIdx]) sampleRate = ADTS_SR[srIdx];
+          const fLen = ((probeSlice[pos + 3] & 0x03) << 11) | (probeSlice[pos + 4] << 3) | ((probeSlice[pos + 5] >> 5) & 0x07);
+          if (fLen < 7) break;
+          frameBytes += fLen;
+          frames++;
+          pos += fLen;
+        }
+        let durationSec = 0;
+        if (frames >= 4 && frameBytes > 0 && sampleRate > 0) {
+          const avgFrameBytes = frameBytes / frames;
+          const totalFramesEst = Math.max(0, stat.size - id3End) / avgFrameBytes;
+          durationSec = Math.round((totalFramesEst * 1024) / sampleRate);
+        }
+        return { durationSec, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
+      }
+
+      const durationSec = parseMpegAudioDurationFromFile(probeSlice, stat.size, startOff);
+      return { durationSec, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
+    }
+
+    // 6. WebM / MKV (`1A 45 DF A3`)
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+      const scanStr = buf.subarray(0, Math.min(bytesRead, 4096)).toString('latin1');
+      const hasVideoCodec = /V_VP8|V_VP9|V_AV1|V_MPEG4\/ISO\/AVC|V_MPEGH\/ISO\/HEVC/.test(scanStr);
+      const hasAudioCodec = /A_OPUS|A_VORBIS|A_AAC|A_MPEG|A_FLAC/.test(scanStr);
+      return {
+        durationSec: 0,
+        hasVideo: hasVideoCodec,
+        videoCodec: hasVideoCodec ? (scanStr.includes('V_VP9') ? 'vp9' : 'vp8') : null,
+        videoHeight: 0,
+        hasAudio: hasAudioCodec || !hasVideoCodec,
+      };
+    }
+
+    return fallback;
+  } catch {
+    return fallback;
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+}
+
+function decodeId3TextPayload(payload: Buffer): string {
+  if (!payload || payload.length < 2) return '';
+  const enc = payload[0];
+  const raw = payload.subarray(1);
+  if (enc === 0) {
+    return raw.toString('latin1').replace(/\0+$/g, '').trim();
+  }
+  if (enc === 1 || enc === 2) {
+    let textBuf = raw;
+    if (enc === 1 && textBuf.length >= 2) {
+      if (textBuf[0] === 0xff && textBuf[1] === 0xfe) {
+        return textBuf.subarray(2).toString('utf16le').replace(/\0+$/g, '').trim();
+      }
+      if (textBuf[0] === 0xfe && textBuf[1] === 0xff) {
+        const swapped = Buffer.from(textBuf.subarray(2));
+        for (let i = 0; i + 1 < swapped.length; i += 2) {
+          const tmp = swapped[i];
+          swapped[i] = swapped[i + 1];
+          swapped[i + 1] = tmp;
+        }
+        return swapped.toString('utf16le').replace(/\0+$/g, '').trim();
+      }
+    }
+    if (enc === 2) {
+      const swapped = Buffer.from(textBuf);
+      for (let i = 0; i + 1 < swapped.length; i += 2) {
+        const tmp = swapped[i];
+        swapped[i] = swapped[i + 1];
+        swapped[i + 1] = tmp;
+      }
+      return swapped.toString('utf16le').replace(/\0+$/g, '').trim();
+    }
+    return textBuf.toString('utf16le').replace(/\0+$/g, '').trim();
+  }
+  if (enc === 3) {
+    return raw.toString('utf8').replace(/\0+$/g, '').trim();
+  }
+  return raw.toString('utf8').replace(/\0+$/g, '').trim();
+}
+
+function extractId3v2MetadataAndCover(buf: Buffer): EmbeddedTagsAndCover {
+  const out: EmbeddedTagsAndCover = {};
+  if (
+    buf.length < 20 ||
+    buf[0] !== 0x49 ||
+    buf[1] !== 0x44 ||
+    buf[2] !== 0x33 ||
+    buf[6] >= 0x80 ||
+    buf[7] >= 0x80 ||
+    buf[8] >= 0x80 ||
+    buf[9] >= 0x80
+  ) {
+    return out;
+  }
+
+  const version = buf[3];
+  const flags = buf[5];
+  const tagSize = decodeSynchsafeInt(buf, 6);
+  const tagEnd = Math.min(buf.length, 10 + tagSize);
+  let pos = 10;
+
+  if ((flags & 0x40) !== 0 && pos + 4 <= tagEnd) {
+    const extSize = version === 4 ? decodeSynchsafeInt(buf, pos) : buf.readUInt32BE(pos);
+    pos += Math.max(4, extSize);
+  }
+
+  while (pos + 10 <= tagEnd) {
+    const frameId = buf.toString('ascii', pos, pos + 4);
+    if (!/^[A-Z0-9]{4}$/.test(frameId)) break;
+    const frameSize = version === 4 ? decodeSynchsafeInt(buf, pos + 4) : buf.readUInt32BE(pos + 4);
+    if (frameSize <= 0 || pos + 10 + frameSize > tagEnd) break;
+    const payload = buf.subarray(pos + 10, pos + 10 + frameSize);
+
+    if (frameId === 'TIT2' && !out.title) {
+      out.title = decodeId3TextPayload(payload) || undefined;
+    } else if (frameId === 'TPE1' && !out.artist) {
+      out.artist = decodeId3TextPayload(payload) || undefined;
+    } else if (frameId === 'TALB' && !out.album) {
+      out.album = decodeId3TextPayload(payload) || undefined;
+    } else if (frameId === 'APIC' && !out.cover && payload.length > 16) {
+      const enc = payload[0];
+      const mimeEnd = payload.indexOf(0x00, 1);
+      if (mimeEnd > 1 && mimeEnd + 2 < payload.length) {
+        let idx = mimeEnd + 2; // skip NUL + picture type byte
+        if (enc === 1 || enc === 2) {
+          while (idx + 1 < payload.length && !(payload[idx] === 0 && payload[idx + 1] === 0)) {
+            idx += 2;
+          }
+          idx += 2;
+        } else {
+          const descEnd = payload.indexOf(0x00, idx);
+          idx = descEnd !== -1 ? descEnd + 1 : idx;
+        }
+        if (idx < payload.length) {
+          const imgBuf = Buffer.from(payload.subarray(idx));
+          const imgType = detectImageBufferType(imgBuf);
+          if (imgType) {
+            out.cover = {
+              buffer: imgBuf,
+              mimeType: imgType.mimeType,
+              ext: imgType.ext,
+              sourceUrl: 'embedded:id3',
+            };
+          }
+        }
+      }
+    }
+
+    pos += 10 + frameSize;
+  }
+
+  return out;
+}
+
+function extractMp4IlstFromMoov(moovBuf: Buffer): EmbeddedTagsAndCover {
+  const out: EmbeddedTagsAndCover = {};
+  if (moovBuf.length < 16) return out;
+  const headerSize = moovBuf.readUInt32BE(0) === 1 ? 16 : 8;
+  const moovChildren = parseMp4BoxesForgiving(moovBuf, headerSize, moovBuf.length);
+
+  const findIlstBoxes = (containerStart: number, containerEnd: number, depth = 0): Mp4Box[] | null => {
+    if (depth > 4) return null;
+    const boxes = parseMp4BoxesForgiving(moovBuf, containerStart, containerEnd);
+    for (const b of boxes) {
+      const bStart = b.start + b.headerSize;
+      const bEnd = b.start + b.size;
+      if (b.type === 'ilst') {
+        return parseMp4BoxesForgiving(moovBuf, bStart, bEnd);
+      }
+      if (b.type === 'udta') {
+        const res = findIlstBoxes(bStart, bEnd, depth + 1);
+        if (res) return res;
+      } else if (b.type === 'meta' && bEnd - bStart >= 4) {
+        const res = findIlstBoxes(bStart + 4, bEnd, depth + 1);
+        if (res) return res;
+      }
+    }
+    return null;
+  };
+
+  for (const child of moovChildren) {
+    if (child.type !== 'udta' && child.type !== 'meta') continue;
+    const startOff = child.start + child.headerSize + (child.type === 'meta' ? 4 : 0);
+    const ilstItems = findIlstBoxes(startOff, child.start + child.size, 0);
+    if (!ilstItems) continue;
+
+    for (const item of ilstItems) {
+      const itemBoxes = parseMp4BoxesForgiving(moovBuf, item.start + item.headerSize, item.start + item.size);
+      const dataBox = itemBoxes.find((b) => b.type === 'data');
+      if (!dataBox || dataBox.size < 16) continue;
+      const payload = moovBuf.subarray(dataBox.start + dataBox.headerSize + 8, dataBox.start + dataBox.size);
+      const t = item.type;
+      if (t === '\xa9nam' && !out.title) {
+        out.title = payload.toString('utf8').trim() || undefined;
+      } else if (t === '\xa9ART' && !out.artist) {
+        out.artist = payload.toString('utf8').trim() || undefined;
+      } else if (t === '\xa9alb' && !out.album) {
+        out.album = payload.toString('utf8').trim() || undefined;
+      } else if (t === 'covr' && !out.cover) {
+        const imgBuf = Buffer.from(payload);
+        const imgType = detectImageBufferType(imgBuf);
+        if (imgType) {
+          out.cover = {
+            buffer: imgBuf,
+            mimeType: imgType.mimeType,
+            ext: imgType.ext,
+            sourceUrl: 'embedded:mp4',
+          };
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+export async function readEmbeddedTagsAndCoverFromFile(
+  filePath: string,
+  extHint?: string
+): Promise<EmbeddedTagsAndCover> {
+  const lowerExt = String(extHint || path.extname(filePath) || '').toLowerCase();
+  let fh: fs.promises.FileHandle | null = null;
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (stat.size < 16) return {};
+
+    fh = await fs.promises.open(filePath, 'r');
+    const hdr = Buffer.alloc(Math.min(16, stat.size));
+    const { bytesRead } = await fh.read(hdr, 0, hdr.length, 0);
+
+    if (bytesRead >= 10 && hdr[0] === 0x49 && hdr[1] === 0x44 && hdr[2] === 0x33) {
+      const tagSize = decodeSynchsafeInt(hdr, 6);
+      const readLen = Math.min(stat.size, 12 * 1024 * 1024, 20 + tagSize);
+      const id3Buf = Buffer.alloc(readLen);
+      let offset = 0;
+      while (offset < readLen) {
+        const r = await fh.read(id3Buf, offset, readLen - offset, offset);
+        if (r.bytesRead <= 0) break;
+        offset += r.bytesRead;
+      }
+      return extractId3v2MetadataAndCover(id3Buf.subarray(0, offset));
+    }
+
+    if (
+      (bytesRead >= 12 && hdr.toString('ascii', 4, 8) === 'ftyp') ||
+      lowerExt === '.m4a' ||
+      lowerExt === '.mp4' ||
+      lowerExt === '.m4b' ||
+      lowerExt === 'm4a' ||
+      lowerExt === 'mp4'
+    ) {
+      await fh.close();
+      fh = null;
+      const { isMp4, moov } = await readMp4MoovBufferFromFile(filePath);
+      if (isMp4 && moov) {
+        return extractMp4IlstFromMoov(moov);
+      }
+    }
+  } catch {
+    return {};
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+  return {};
+}

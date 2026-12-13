@@ -6,7 +6,12 @@ import path from 'path';
 import { Transform } from 'stream';
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
-import { detectImageBufferType, fetchBestCoverImage } from './coverEmbed.js';
+import {
+  detectImageBufferType,
+  fetchBestCoverImage,
+  probeMediaBasicFromFile,
+  readEmbeddedTagsAndCoverFromFile,
+} from './coverEmbed.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -214,7 +219,21 @@ async function probeMediaMetaWithFfprobe(filePath: string): Promise<ProbedMediaM
       hasMediaStream,
     };
   } catch {
-    return { durationSeconds: 0, hasMediaStream: false };
+    try {
+      const [basic, embedded] = await Promise.all([
+        probeMediaBasicFromFile(filePath),
+        readEmbeddedTagsAndCoverFromFile(filePath),
+      ]);
+      return {
+        durationSeconds: basic.durationSec,
+        title: embedded.title,
+        artist: embedded.artist,
+        album: embedded.album,
+        hasMediaStream: basic.hasAudio || basic.hasVideo,
+      };
+    } catch {
+      return { durationSeconds: 0, hasMediaStream: false };
+    }
   }
 }
 
@@ -425,6 +444,12 @@ export function registerSharedOfflineRoutes(
         if (extractedBuf) {
           const outPath = path.join(coversDir, `${item.id}.jpg`);
           await fs.promises.writeFile(outPath, extractedBuf);
+          return outPath;
+        }
+        const pureEmbedded = await readEmbeddedTagsAndCoverFromFile(plainPath, item.fileExt);
+        if (pureEmbedded.cover) {
+          const outPath = path.join(coversDir, `${item.id}.${pureEmbedded.cover.ext}`);
+          await fs.promises.writeFile(outPath, pureEmbedded.cover.buffer);
           return outPath;
         }
       }

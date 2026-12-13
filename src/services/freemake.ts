@@ -900,18 +900,24 @@ async function executeDirectDownloadRequest(
     let errMsg = 'ダウンロードに失敗しました';
     let previewAvailable = false;
     let requiresCookieOrCobalt = false;
+    let fallbackVideoId: string | undefined;
     try {
       const errJson = await resp.json();
       if (errJson?.error) errMsg = errJson.error;
       previewAvailable = Boolean(errJson?.previewAvailable);
       requiresCookieOrCobalt = Boolean(errJson?.requiresCookieOrCobalt);
+      if (typeof errJson?.fallbackVideoId === 'string' && errJson.fallbackVideoId.trim()) {
+        fallbackVideoId = errJson.fallbackVideoId.trim();
+      }
     } catch {}
     const err = new Error(errMsg) as Error & {
       previewAvailable?: boolean;
       requiresCookieOrCobalt?: boolean;
+      fallbackVideoId?: string;
     };
     err.previewAvailable = previewAvailable;
     err.requiresCookieOrCobalt = requiresCookieOrCobalt;
+    err.fallbackVideoId = fallbackVideoId;
     throw err;
   }
 
@@ -1451,9 +1457,10 @@ export async function downloadWithFreemake(params: {
           }
         }
       } catch (serverErr: any) {
-        if (ytVid && allowYtDirectBridge && !params.allowPreviewFallback) {
+        const bridgeVid = ytVid || serverErr?.fallbackVideoId;
+        if (bridgeVid && allowYtDirectBridge && !params.allowPreviewFallback) {
           try {
-            fetched = await downloadViaYtBridge(ytVid);
+            fetched = await downloadViaYtBridge(bridgeVid);
           } catch {
             throw serverErr;
           }

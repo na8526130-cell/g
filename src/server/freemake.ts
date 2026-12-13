@@ -22,6 +22,8 @@ import {
   expandHighResCoverCandidates,
   fetchBestCoverImage,
   fetchSafeExternalImage,
+  inspectMp4File,
+  probeMediaBasicFromFile,
 } from './coverEmbed.js';
 
 const execFileAsync = promisify(execFile);
@@ -2249,9 +2251,10 @@ async function resolveYouTubeDirectStream(
     allowMuxedAdaptive?: boolean;
   }
 ): Promise<
-  | {
+    | {
       url: string;
       secondaryAudioUrl?: string;
+      isHls?: boolean;
       headers?: Record<string, string>;
       sourceKind: 'youtube-direct' | 'cobalt' | 'piped' | 'invidious';
       sourceLabel: string;
@@ -2614,6 +2617,18 @@ async function resolveYouTubeDirectStream(
             };
           }
         }
+
+        const hlsUrl = typeof json?.streamingData?.hlsManifestUrl === 'string' ? json.streamingData.hlsManifestUrl : '';
+        if (hlsUrl) {
+          return {
+            url: hlsUrl,
+            isHls: true,
+            headers: streamHeaders,
+            sourceKind: 'youtube-direct',
+            sourceLabel: `YouTube HLS ストリーム (${c.name})`,
+            durationSec: declaredDur || undefined,
+          };
+        }
       } catch (e: any) {
         lastReason = e?.message || lastReason;
       }
@@ -2691,6 +2706,20 @@ async function resolveYouTubeDirectStream(
                 };
               }
             } catch {}
+          }
+
+          const itHls =
+            typeof (info as any)?.streaming_data?.hls_manifest_url === 'string'
+              ? String((info as any).streaming_data.hls_manifest_url)
+              : '';
+          if (itHls) {
+            return {
+              url: itHls,
+              isHls: true,
+              sourceKind: 'youtube-direct',
+              sourceLabel: `YouTube InnerTube HLS (${clientKey})`,
+              durationSec: declaredDur || undefined,
+            };
           }
         } catch {}
       }
@@ -2990,6 +3019,10 @@ async function probeMediaFile(
     }
   }
 
+  if (!filePath.startsWith('http')) {
+    return probeMediaBasicFromFile(filePath);
+  }
+
   return { durationSec: 0, hasVideo: false, videoCodec: null, videoHeight: 0, hasAudio: true };
 }
 
@@ -3000,8 +3033,8 @@ async function detectMediaContainerFromFile(
 ): Promise<{ ext: string; mimeType: string; isAudioOnly: boolean }> {
   try {
     const fh = await fs.promises.open(filePath, 'r');
-    const buf = Buffer.alloc(64);
-    const { bytesRead } = await fh.read(buf, 0, 64, 0);
+    const buf = Buffer.alloc(1024);
+    const { bytesRead } = await fh.read(buf, 0, 1024, 0);
     await fh.close();
 
     if (bytesRead >= 4) {
@@ -3013,8 +3046,18 @@ async function detectMediaContainerFromFile(
         if (sub4 === 'WAVE') return { ext: 'wav', mimeType: 'audio/wav', isAudioOnly: true };
         if (sub4 === 'AVI ') return { ext: 'avi', mimeType: 'video/x-msvideo', isAudioOnly: false };
       }
-      if (buf.subarray(0, 3).toString('ascii') === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)) {
+      if (buf.subarray(0, 3).toString('ascii') === 'ID3') {
         return { ext: 'mp3', mimeType: 'audio/mpeg', isAudioOnly: true };
+      }
+      if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) {
+        // Distinguish ADTS AAC (layer bits == 00) vs MPEG Audio Layer I/II/III
+        if ((buf[1] & 0x06) === 0x00) {
+          return { ext: 'aac', mimeType: 'audio/aac', isAudioOnly: true };
+        }
+        return { ext: 'mp3', mimeType: 'audio/mpeg', isAudioOnly: true };
+      }
+      if (bytesRead >= 189 && buf[0] === 0x47 && buf[188] === 0x47) {
+        return { ext: 'ts', mimeType: 'video/mp2t', isAudioOnly: !wantsVideo };
       }
       if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
         const headerStr = buf.subarray(0, bytesRead).toString('latin1').toLowerCase();
@@ -3030,6 +3073,15 @@ async function detectMediaContainerFromFile(
         if (brand.includes('m4a')) {
           return { ext: 'm4a', mimeType: 'audio/mp4', isAudioOnly: true };
         }
+        const mp4Info = await inspectMp4File(filePath).catch(() => null);
+        if (mp4Info?.isMp4) {
+          if (mp4Info.hasVideo) {
+            return { ext: 'mp4', mimeType: 'video/mp4', isAudioOnly: false };
+          }
+          if (mp4Info.hasAudio) {
+            return { ext: 'm4a', mimeType: 'audio/mp4', isAudioOnly: true };
+          }
+        }
         if (wantsVideo || contentType.includes('video/')) {
           return { ext: 'mp4', mimeType: 'video/mp4', isAudioOnly: false };
         }
@@ -3039,7 +3091,9 @@ async function detectMediaContainerFromFile(
   } catch {}
 
   const ct = (contentType || '').toLowerCase();
+  if (ct.includes('mp2t')) return { ext: 'ts', mimeType: 'video/mp2t', isAudioOnly: !wantsVideo };
   if (ct.includes('mpeg') || ct.includes('mp3')) return { ext: 'mp3', mimeType: 'audio/mpeg', isAudioOnly: true };
+  if (ct.includes('aac') && !ct.includes('mp4')) return { ext: 'aac', mimeType: 'audio/aac', isAudioOnly: true };
   if (ct.includes('flac')) return { ext: 'flac', mimeType: 'audio/flac', isAudioOnly: true };
   if (ct.includes('wav')) return { ext: 'wav', mimeType: 'audio/wav', isAudioOnly: true };
   if (ct.includes('ogg')) return { ext: 'ogg', mimeType: 'audio/ogg', isAudioOnly: true };
@@ -3051,10 +3105,118 @@ async function detectMediaContainerFromFile(
       : { ext: 'webm', mimeType: 'audio/webm', isAudioOnly: true };
   }
   if (ct.includes('video/mp4')) return { ext: 'mp4', mimeType: 'video/mp4', isAudioOnly: false };
-  if (ct.includes('mp4') || ct.includes('aac') || ct.includes('m4a')) {
+  if (ct.includes('mp4') || ct.includes('m4a')) {
     return { ext: 'm4a', mimeType: 'audio/mp4', isAudioOnly: true };
   }
   return { ext: 'm4a', mimeType: 'audio/mp4', isAudioOnly: true };
+}
+
+async function demuxAudioFromMpegTs(
+  tsPath: string,
+  outDir: string
+): Promise<{ path: string; ext: string; mimeType: string } | null> {
+  try {
+    const stat = await fs.promises.stat(tsPath);
+    if (stat.size < 188 * 4 || stat.size > 120 * 1024 * 1024) return null;
+
+    const buf = await fs.promises.readFile(tsPath);
+    let offset = 0;
+    while (offset + 189 < buf.length && offset < 2048) {
+      if (buf[offset] === 0x47 && buf[offset + 188] === 0x47) break;
+      offset++;
+    }
+    if (buf[offset] !== 0x47 || buf[offset + 188] !== 0x47) return null;
+
+    const audioChunks: Buffer[] = [];
+    let audioPid: number | null = null;
+    let inAudioPes = false;
+
+    for (; offset + 188 <= buf.length; offset += 188) {
+      if (buf[offset] !== 0x47) continue;
+      const pusi = (buf[offset + 1] & 0x40) !== 0;
+      const pid = ((buf[offset + 1] & 0x1f) << 8) | buf[offset + 2];
+      const afc = (buf[offset + 3] >> 4) & 0x03;
+      if ((afc & 0x01) === 0) continue; // no payload
+
+      let payStart = offset + 4;
+      if ((afc & 0x02) !== 0) {
+        const adaptLen = buf[payStart];
+        payStart += 1 + adaptLen;
+      }
+      if (payStart >= offset + 188) continue;
+
+      if (pusi) {
+        if (
+          payStart + 9 <= offset + 188 &&
+          buf[payStart] === 0x00 &&
+          buf[payStart + 1] === 0x00 &&
+          buf[payStart + 2] === 0x01
+        ) {
+          const streamId = buf[payStart + 3];
+          const isAudioPes = streamId >= 0xc0 && streamId <= 0xdf;
+          if (isAudioPes) {
+            if (audioPid === null) audioPid = pid;
+            if (pid === audioPid) {
+              inAudioPes = true;
+              const pesHdrDataLen = buf[payStart + 8];
+              const esStart = payStart + 9 + pesHdrDataLen;
+              if (esStart < offset + 188) {
+                audioChunks.push(buf.subarray(esStart, offset + 188));
+              }
+              continue;
+            }
+          } else if (pid === audioPid) {
+            inAudioPes = false;
+          }
+        }
+      } else if (inAudioPes && pid === audioPid) {
+        audioChunks.push(buf.subarray(payStart, offset + 188));
+      }
+    }
+
+    if (audioChunks.length === 0) return null;
+    const esBuf = Buffer.concat(audioChunks);
+    if (esBuf.length < 2048) return null;
+
+    // Validate elementary stream starts cleanly with ADTS AAC or MP3 frames
+    let esExt: 'aac' | 'mp3' | null = null;
+    let firstFrameOffset = -1;
+    const scanCap = Math.min(esBuf.length - 8, 4096);
+    for (let i = 0; i <= scanCap; i++) {
+      if (esBuf[i] === 0xff && (esBuf[i + 1] & 0xf6) === 0xf0) {
+        // Verify consecutive ADTS frames
+        let pos = i;
+        let okFrames = 0;
+        while (pos + 7 <= esBuf.length && okFrames < 4) {
+          if (esBuf[pos] !== 0xff || (esBuf[pos + 1] & 0xf6) !== 0xf0) break;
+          const fLen = ((esBuf[pos + 3] & 0x03) << 11) | (esBuf[pos + 4] << 3) | ((esBuf[pos + 5] >> 5) & 0x07);
+          if (fLen < 7 || pos + fLen > esBuf.length) break;
+          okFrames++;
+          pos += fLen;
+        }
+        if (okFrames >= 3) {
+          esExt = 'aac';
+          firstFrameOffset = i;
+          break;
+        }
+      } else if (esBuf[i] === 0xff && (esBuf[i + 1] & 0xe0) === 0xe0 && (esBuf[i + 1] & 0x06) !== 0x00) {
+        esExt = 'mp3';
+        firstFrameOffset = i;
+        break;
+      }
+    }
+
+    if (!esExt || firstFrameOffset < 0) return null;
+    const outPath = path.join(outDir, `demuxed_audio.${esExt}`);
+    await fs.promises.writeFile(outPath, esBuf.subarray(firstFrameOffset));
+    return {
+      path: outPath,
+      ext: esExt,
+      mimeType: esExt === 'aac' ? 'audio/aac' : 'audio/mpeg',
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function spawnFfmpegWithProgress(
@@ -3610,9 +3772,6 @@ async function downloadUnencryptedHlsToFile(
   });
   if (!res.ok) throw new Error(`HLS playlist failed with HTTP ${res.status}`);
   const text = await res.text();
-  if (text.includes('#EXT-X-KEY') && !text.includes('METHOD=NONE')) {
-    throw new Error('Encrypted HLS stream requires FFmpeg');
-  }
 
   // Handle HLS Master Playlist (#EXT-X-STREAM-INF / #EXT-X-MEDIA:TYPE=AUDIO)
   if (text.includes('#EXT-X-STREAM-INF') && depth < 2) {
@@ -3644,28 +3803,89 @@ async function downloadUnencryptedHlsToFile(
     }
   }
 
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'));
-  if (lines.length === 0) throw new Error('Empty HLS playlist');
+  interface HlsSegmentJob {
+    url: string;
+    seq: number;
+    keyUrl?: string;
+    keyIv?: Buffer;
+  }
 
+  const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const seqMatch = text.match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/);
+  let mediaSeq = seqMatch ? Number(seqMatch[1]) || 0 : 0;
+  let currentKeyMethod: 'NONE' | 'AES-128' = 'NONE';
+  let currentKeyUrl: string | undefined;
+  let currentKeyIv: Buffer | undefined;
+
+  const jobs: HlsSegmentJob[] = [];
   const initMatch = text.match(/#EXT-X-MAP:URI="([^"]+)"/);
-  const segmentUrls: string[] = [];
   if (initMatch?.[1]) {
-    segmentUrls.push(new URL(initMatch[1], m3u8Url).toString());
+    jobs.push({ url: new URL(initMatch[1], m3u8Url).toString(), seq: -1 });
   }
-  for (const line of lines.slice(0, 1500)) {
-    segmentUrls.push(new URL(line, m3u8Url).toString());
+
+  for (const line of rawLines) {
+    if (line.startsWith('#EXT-X-KEY:')) {
+      const methodMatch = line.match(/METHOD=([A-Za-z0-9-]+)/);
+      const method = (methodMatch?.[1] || 'NONE').toUpperCase();
+      if (method === 'NONE') {
+        currentKeyMethod = 'NONE';
+        currentKeyUrl = undefined;
+        currentKeyIv = undefined;
+      } else if (method === 'AES-128') {
+        const uriMatch = line.match(/URI="([^"]+)"/);
+        if (!uriMatch?.[1]) throw new Error('Encrypted HLS key URI missing');
+        currentKeyMethod = 'AES-128';
+        currentKeyUrl = new URL(uriMatch[1], m3u8Url).toString();
+        const ivMatch = line.match(/IV=0x([0-9a-fA-F]+)/);
+        if (ivMatch?.[1]) {
+          const paddedHex = ivMatch[1].padStart(32, '0').slice(-32);
+          currentKeyIv = Buffer.from(paddedHex, 'hex');
+        } else {
+          currentKeyIv = undefined;
+        }
+      } else {
+        throw new Error(`Encrypted HLS stream (${method}) requires FFmpeg`);
+      }
+      continue;
+    }
+
+    if (line.startsWith('#')) continue;
+    if (jobs.length >= 1500) break;
+    jobs.push({
+      url: new URL(line, m3u8Url).toString(),
+      seq: mediaSeq,
+      keyUrl: currentKeyMethod === 'AES-128' ? currentKeyUrl : undefined,
+      keyIv: currentKeyMethod === 'AES-128' ? currentKeyIv : undefined,
+    });
+    mediaSeq++;
   }
+
+  if (jobs.length === 0) throw new Error('Empty HLS playlist');
+
+  const keyCache = new Map<string, Buffer>();
+  const getKeyBuffer = async (kUrl: string): Promise<Buffer> => {
+    const cached = keyCache.get(kUrl);
+    if (cached) return cached;
+    await assertSafePublicHttpUrl(kUrl);
+    const kr = await fetch(kUrl, {
+      headers: { 'User-Agent': BROWSER_UA, ...(headers || {}) },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!kr.ok) throw new Error(`HLS AES-128 key fetch failed (${kr.status})`);
+    const kb = Buffer.from(await kr.arrayBuffer());
+    if (kb.length !== 16) throw new Error('Invalid HLS AES-128 key length');
+    keyCache.set(kUrl, kb);
+    return kb;
+  };
 
   const ws = fs.createWriteStream(destPath);
   let totalWritten = 0;
   let contentType = 'audio/mpeg';
 
   try {
-    for (let i = 0; i < segmentUrls.length; i++) {
-      const segRes = await fetch(segmentUrls[i], {
+    for (let i = 0; i < jobs.length; i++) {
+      const seg = jobs[i];
+      const segRes = await fetch(seg.url, {
         headers: { 'User-Agent': BROWSER_UA, ...(headers || {}) },
         signal: AbortSignal.timeout(15000),
       });
@@ -3674,7 +3894,17 @@ async function downloadUnencryptedHlsToFile(
         const ct = segRes.headers.get('content-type');
         if (ct) contentType = ct;
       }
-      const segBuf = Buffer.from(await segRes.arrayBuffer());
+      let segBuf: Buffer = Buffer.from(await segRes.arrayBuffer());
+      if (seg.keyUrl && seg.seq >= 0) {
+        const keyBuf = await getKeyBuffer(seg.keyUrl);
+        let iv = seg.keyIv;
+        if (!iv) {
+          iv = Buffer.alloc(16);
+          iv.writeUInt32BE(seg.seq >>> 0, 12);
+        }
+        const decipher = crypto.createDecipheriv('aes-128-cbc', keyBuf, iv);
+        segBuf = Buffer.concat([decipher.update(segBuf), decipher.final()]);
+      }
       totalWritten += segBuf.byteLength;
       if (!ws.write(segBuf)) {
         await new Promise<void>((resolve, reject) => {
@@ -3682,7 +3912,7 @@ async function downloadUnencryptedHlsToFile(
           ws.once('error', reject);
         });
       }
-      onProgress?.(totalWritten, Math.round((totalWritten / (i + 1)) * segmentUrls.length));
+      onProgress?.(totalWritten, Math.round((totalWritten / (i + 1)) * jobs.length));
     }
     await new Promise<void>((resolve, reject) => {
       ws.on('finish', resolve);
@@ -4005,14 +4235,25 @@ async function executeFreemakeDownloadPipeline(
         }
       );
       if ('url' in directResult) {
-        resolved = await tryDownloadStream(
-          directResult.url,
-          directResult.headers,
-          directResult.sourceKind,
-          directResult.sourceLabel,
-          directResult.durationSec || resolvedDurationSec,
-          directResult.secondaryAudioUrl
-        );
+        if (directResult.isHls || directResult.url.includes('.m3u8')) {
+          resolved = await tryHlsStream(
+            directResult.url,
+            directResult.headers,
+            directResult.sourceKind,
+            directResult.sourceLabel,
+            directResult.durationSec || resolvedDurationSec,
+            format.isVideo
+          );
+        } else {
+          resolved = await tryDownloadStream(
+            directResult.url,
+            directResult.headers,
+            directResult.sourceKind,
+            directResult.sourceLabel,
+            directResult.durationSec || resolvedDurationSec,
+            directResult.secondaryAudioUrl
+          );
+        }
       }
     }
 
@@ -4186,13 +4427,23 @@ async function executeFreemakeDownloadPipeline(
             }
           );
           if ('url' in altStream) {
-            const ok = await tryDownloadStream(
-              altStream.url,
-              altStream.headers,
-              altStream.sourceKind,
-              altStream.sourceLabel,
-              altStream.durationSec || alt.durationSec || resolvedDurationSec
-            );
+            const ok =
+              altStream.isHls || altStream.url.includes('.m3u8')
+                ? await tryHlsStream(
+                    altStream.url,
+                    altStream.headers,
+                    altStream.sourceKind,
+                    altStream.sourceLabel,
+                    altStream.durationSec || alt.durationSec || resolvedDurationSec,
+                    format.isVideo
+                  )
+                : await tryDownloadStream(
+                    altStream.url,
+                    altStream.headers,
+                    altStream.sourceKind,
+                    altStream.sourceLabel,
+                    altStream.durationSec || alt.durationSec || resolvedDurationSec
+                  );
             if (ok) {
               resolved = true;
               break;
@@ -4259,13 +4510,22 @@ async function executeFreemakeDownloadPipeline(
       meta.thumbnailUrl ||
       undefined;
 
-    if (!ffmpegStatus.available) {
-      // Zero-FFmpeg Direct Passthrough Mode (e.g., Vercel serverless without ffmpeg binary)
-      const detected = await detectMediaContainerFromFile(
-        inputSource,
-        downloadedContentType,
-        format.isVideo
-      );
+    const finalizeZeroFfmpegPassthrough = async (
+      localInputPath: string,
+      inputCt: string,
+      labelSuffix = ' (無変換ダイレクト)'
+    ): Promise<DownloadPipelineResult> => {
+      let workingPath = localInputPath;
+      let detected = await detectMediaContainerFromFile(workingPath, inputCt, format.isVideo);
+
+      if (!format.isVideo && detected.ext === 'ts') {
+        const demuxed = await demuxAudioFromMpegTs(workingPath, tmpDir);
+        if (demuxed) {
+          workingPath = demuxed.path;
+          detected = { ext: demuxed.ext, mimeType: demuxed.mimeType, isAudioOnly: true };
+        }
+      }
+
       const outputFilename = `${safeBase}.${detected.ext}`;
       const outputPath = path.join(tmpDir, `output.${detected.ext}`);
 
@@ -4280,7 +4540,9 @@ async function executeFreemakeDownloadPipeline(
         message: `ジャケット画像・タグ埋め込み＆ダイレクト保存準備中 (.${detected.ext.toUpperCase()})...`,
       });
 
-      await fs.promises.rename(inputSource, outputPath);
+      if (workingPath !== outputPath) {
+        await fs.promises.rename(workingPath, outputPath);
+      }
       await embedMetadataAndCoverFile(
         outputPath,
         detected.ext,
@@ -4300,108 +4562,130 @@ async function executeFreemakeDownloadPipeline(
         mimeType: detected.mimeType,
         sizeBytes: outStat.size,
         sourceKind,
-        sourceLabel: `${sourceLabel} (無変換ダイレクト)`,
+        sourceLabel: sourceLabel.includes('無変換ダイレクト')
+          ? sourceLabel
+          : `${sourceLabel}${labelSuffix}`,
         durationSec: resolvedDurationSec,
         passthrough: true,
         artworkUrl: resolvedArtworkUrl,
         album: resolvedAlbum || undefined,
       };
+    };
+
+    if (!ffmpegStatus.available) {
+      return await finalizeZeroFfmpegPassthrough(inputSource, downloadedContentType);
     }
 
-    // Standard FFmpeg transcoding path
-    let inputVideoCodec: string | null = null;
-    let inputVideoHeight = 0;
-    if (!inputSource.startsWith('http')) {
-      const probedInput = await probeMediaFile(inputSource);
-      isAudioOnlyInput = !probedInput.hasVideo;
-      inputVideoCodec = probedInput.videoCodec;
-      inputVideoHeight = probedInput.videoHeight;
-      if (probedInput.durationSec > 0 && sourceKind !== 'official-preview-30s') {
-        resolvedDurationSec = probedInput.durationSec;
-      }
-    } else if (format.isVideo && !isAudioOnlyInput) {
-      const probedHls = await probeMediaFile(inputSource, inputHeaders).catch(() => null);
-      if (probedHls?.hasVideo) {
-        inputVideoCodec = probedHls.videoCodec;
-        inputVideoHeight = probedHls.videoHeight;
-        if (probedHls.durationSec > 0 && sourceKind !== 'official-preview-30s') {
-          resolvedDurationSec = probedHls.durationSec;
+    // Standard FFmpeg transcoding path (with automatic passthrough fallback if runtime FFmpeg fails)
+    try {
+      let inputVideoCodec: string | null = null;
+      let inputVideoHeight = 0;
+      if (!inputSource.startsWith('http')) {
+        const probedInput = await probeMediaFile(inputSource);
+        isAudioOnlyInput = !probedInput.hasVideo;
+        inputVideoCodec = probedInput.videoCodec;
+        inputVideoHeight = probedInput.videoHeight;
+        if (probedInput.durationSec > 0 && sourceKind !== 'official-preview-30s') {
+          resolvedDurationSec = probedInput.durationSec;
         }
-      } else if (probedHls && !probedHls.hasVideo) {
+      } else if (format.isVideo && !isAudioOnlyInput) {
+        const probedHls = await probeMediaFile(inputSource, inputHeaders).catch(() => null);
+        if (probedHls?.hasVideo) {
+          inputVideoCodec = probedHls.videoCodec;
+          inputVideoHeight = probedHls.videoHeight;
+          if (probedHls.durationSec > 0 && sourceKind !== 'official-preview-30s') {
+            resolvedDurationSec = probedHls.durationSec;
+          }
+        } else if (probedHls && !probedHls.hasVideo) {
+          isAudioOnlyInput = true;
+        }
+      } else if (!format.isVideo) {
         isAudioOnlyInput = true;
       }
-    } else if (!format.isVideo) {
-      isAudioOnlyInput = true;
+
+      let coverImagePath: string | undefined;
+      if (coverImage) {
+        coverImagePath = path.join(tmpDir, `cover.${coverImage.ext}`);
+        await fs.promises.writeFile(coverImagePath, coverImage.buffer);
+      }
+
+      const outputFilename = `${safeBase}.${format.ext}`;
+      const outputPath = path.join(tmpDir, `output.${format.ext}`);
+
+      emitJobProgress(job, {
+        stage: 'converting',
+        percent: 58,
+        stagePercent: 0,
+        durationSec: resolvedDurationSec || undefined,
+        sourceKind,
+        sourceLabel,
+        filename: outputFilename,
+        message: coverImagePath
+          ? `FFmpeg でジャケット画像埋め込み＆ .${format.ext.toUpperCase()} 変換中...`
+          : `FFmpeg で .${format.ext.toUpperCase()} へ変換中...`,
+      });
+
+      await runFfmpegConvert({
+        inputSource,
+        inputHeaders,
+        secondaryAudioSource,
+        outputPath,
+        format,
+        title: resolvedTitle || safeBase,
+        artist: resolvedArtist,
+        album: resolvedAlbum,
+        coverImagePath,
+        isAudioOnlyInput,
+        inputVideoCodec,
+        inputVideoHeight,
+        maxVideoHeight,
+        expectedDurationSec: resolvedDurationSec,
+        onProgress: ({ processedSec, durationSec, ratio }) => {
+          emitJobProgress(job, {
+            stage: 'converting',
+            percent: 58 + ratio * 32,
+            stagePercent: Math.round(ratio * 100),
+            processedSec,
+            durationSec: durationSec || resolvedDurationSec || undefined,
+            message: `FFmpeg で .${format.ext.toUpperCase()} へ変換中...`,
+          });
+        },
+      });
+
+      const outStat = await fs.promises.stat(outputPath);
+      const probedOut = await probeMediaFile(outputPath);
+      if (probedOut.durationSec > 0 && sourceKind !== 'official-preview-30s') {
+        resolvedDurationSec = probedOut.durationSec;
+      }
+
+      return {
+        tmpDir,
+        outputPath,
+        outputFilename,
+        mimeType: format.mimeType,
+        sizeBytes: outStat.size,
+        sourceKind,
+        sourceLabel,
+        durationSec: resolvedDurationSec,
+        passthrough: false,
+        artworkUrl: resolvedArtworkUrl,
+        album: resolvedAlbum || undefined,
+      };
+    } catch (ffmpegErr: any) {
+      console.warn('[Freemake] FFmpeg runtime failed, falling back to passthrough:', ffmpegErr?.message || ffmpegErr);
+      let fallbackLocalPath = inputSource;
+      let fallbackCt = downloadedContentType;
+      if (inputSource.startsWith('http')) {
+        const localHlsPath = path.join(tmpDir, 'hls_fallback.media');
+        const hlsDl = await downloadUnencryptedHlsToFile(inputSource, localHlsPath, inputHeaders);
+        fallbackLocalPath = localHlsPath;
+        fallbackCt = hlsDl.contentType;
+      } else if (!format.isVideo && secondaryAudioSource && fs.existsSync(secondaryAudioSource)) {
+        fallbackLocalPath = secondaryAudioSource;
+        fallbackCt = 'audio/mp4';
+      }
+      return await finalizeZeroFfmpegPassthrough(fallbackLocalPath, fallbackCt);
     }
-
-    let coverImagePath: string | undefined;
-    if (coverImage) {
-      coverImagePath = path.join(tmpDir, `cover.${coverImage.ext}`);
-      await fs.promises.writeFile(coverImagePath, coverImage.buffer);
-    }
-
-    const outputFilename = `${safeBase}.${format.ext}`;
-    const outputPath = path.join(tmpDir, `output.${format.ext}`);
-
-    emitJobProgress(job, {
-      stage: 'converting',
-      percent: 58,
-      stagePercent: 0,
-      durationSec: resolvedDurationSec || undefined,
-      sourceKind,
-      sourceLabel,
-      filename: outputFilename,
-      message: coverImagePath
-        ? `FFmpeg でジャケット画像埋め込み＆ .${format.ext.toUpperCase()} 変換中...`
-        : `FFmpeg で .${format.ext.toUpperCase()} へ変換中...`,
-    });
-
-    await runFfmpegConvert({
-      inputSource,
-      inputHeaders,
-      secondaryAudioSource,
-      outputPath,
-      format,
-      title: resolvedTitle || safeBase,
-      artist: resolvedArtist,
-      album: resolvedAlbum,
-      coverImagePath,
-      isAudioOnlyInput,
-      inputVideoCodec,
-      inputVideoHeight,
-      maxVideoHeight,
-      expectedDurationSec: resolvedDurationSec,
-      onProgress: ({ processedSec, durationSec, ratio }) => {
-        emitJobProgress(job, {
-          stage: 'converting',
-          percent: 58 + ratio * 32,
-          stagePercent: Math.round(ratio * 100),
-          processedSec,
-          durationSec: durationSec || resolvedDurationSec || undefined,
-          message: `FFmpeg で .${format.ext.toUpperCase()} へ変換中...`,
-        });
-      },
-    });
-
-    const outStat = await fs.promises.stat(outputPath);
-    const probedOut = await probeMediaFile(outputPath);
-    if (probedOut.durationSec > 0 && sourceKind !== 'official-preview-30s') {
-      resolvedDurationSec = probedOut.durationSec;
-    }
-
-    return {
-      tmpDir,
-      outputPath,
-      outputFilename,
-      mimeType: format.mimeType,
-      sizeBytes: outStat.size,
-      sourceKind,
-      sourceLabel,
-      durationSec: resolvedDurationSec,
-      passthrough: false,
-      artworkUrl: resolvedArtworkUrl,
-      album: resolvedAlbum || undefined,
-    };
   } catch (err) {
     fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     throw err;
@@ -4917,10 +5201,14 @@ export function registerFreemakeRoutes(
       console.error('[Freemake] Download error:', err?.message || err);
       if (!res.headersSent) {
         const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+        const fallbackVideoId = extractYouTubeVideoId(
+          String(req.body?.url || req.body?.videoId || '').trim()
+        );
         res.status(status).json({
           error: err?.message || 'Freemakeダウンロード中にエラーが発生しました',
           ...(err?.requiresCookieOrCobalt ? { requiresCookieOrCobalt: true } : {}),
           ...(err?.previewAvailable ? { previewAvailable: true } : {}),
+          ...(fallbackVideoId ? { fallbackVideoId } : {}),
         });
       }
     } finally {
