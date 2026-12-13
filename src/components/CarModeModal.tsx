@@ -286,7 +286,7 @@ export const CarModeModal: React.FC = () => {
           className="min-h-[64px] rounded-2xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           <MonitorSpeaker className="w-5 h-5 text-emerald-400" />
-          <span>Zero Connect</span>
+          <span>Kaito Connect</span>
         </button>
       </footer>
     </div>

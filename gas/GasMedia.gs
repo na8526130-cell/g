@@ -1,5 +1,5 @@
 /**
- * Zero Music GAS - Audio Stream Proxy, Freemake Download/Probe & Shared Offline Storage
+ * Kaito Music GAS - Audio Stream Proxy, Freemake Download/Probe & Shared Offline Storage
  */
 
 var ZM_SO_CHUNK_CACHE_BYTES = 60000;
@@ -174,6 +174,9 @@ function resolveStreamGas(videoId, wantVideo, quality, maxHeight) {
         cands = combined;
       } else {
         cands = selectFormatsByQualityGas(sd.adaptiveFormats || [], qNorm);
+        if (!cands.length && Array.isArray(sd.formats)) {
+          cands = sd.formats.filter(function(f) { return f && f.url; });
+        }
       }
       for (var k = 0; k < Math.min(3, cands.length); k++) {
         var fmt = cands[k];
@@ -362,7 +365,7 @@ function dispatchMediaRoute(method, path, query, body, rawBodyStr, reqHeaders) {
       var srHit = searchYouTubeMusic((rTitle + ' ' + rArtist).trim(), 'song')[0];
       if (srHit && srHit.id) vId = srHit.id;
     }
-    var thumbUrl = vId ? ('https://i.ytimg.com/vi/' + vId + '/hqdefault.jpg') : '';
+    var thumbUrl = vId ? ('https://i.ytimg.com/vi/' + vId + '/maxresdefault.jpg') : '';
     if (vId && !rTitle) {
       try {
         var vd = (ytWebPost('player', { videoId: vId }).videoDetails) || {};
@@ -426,7 +429,8 @@ function dispatchMediaRoute(method, path, query, body, rawBodyStr, reqHeaders) {
       if (dlHit && dlHit.id) dlVid = dlHit.id;
     }
     if (!dlVid) return jsonResponse({ error: '有効な動画IDまたは曲名を指定してください' }, 400);
-    var maxH = body.videoQuality === '2160' ? 2160 : body.videoQuality === '1080' ? 1080 : body.videoQuality === '720' ? 720 : body.videoQuality === '480' ? 480 : body.videoQuality === '360' ? 360 : 0;
+    var qParam = body.quality || body.videoQuality;
+    var maxH = qParam === '2160' ? 2160 : qParam === '1080' ? 1080 : qParam === '720' ? 720 : qParam === '480' ? 480 : qParam === '360' ? 360 : 0;
     var dlStream = resolveStreamGas(dlVid, fmtSpec.isVideo, 'high', maxH);
     if (!dlStream) return jsonResponse({ error: 'ストリームを取得できませんでした' }, 502);
     var fileResp = UrlFetchApp.fetch(dlStream.url, { headers: dlStream.headers, muteHttpExceptions: true });

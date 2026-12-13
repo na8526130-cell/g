@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 const STARTUP_SPLASH_STORAGE_KEY = 'zm_startup_splash_enabled';
-const REPLAY_SPLASH_EVENT = 'zero-music:replay-splash';
+const REPLAY_SPLASH_EVENT = 'kaito-music:replay-splash';
 
 export function isStartupSplashEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -107,7 +107,7 @@ export const StartupSplash: React.FC = () => {
       key={runKey}
       role="dialog"
       aria-modal="true"
-      aria-label="ZeroMusic 起動画面"
+      aria-label="KaitoMusic 起動画面"
       onClick={dismiss}
       className={`fixed inset-0 z-[120] bg-[#070708] text-neutral-100 flex flex-col items-center justify-between px-6 pt-[max(env(safe-area-inset-top),24px)] pb-[max(env(safe-area-inset-bottom),28px)] select-none overflow-hidden transition-[opacity,transform] duration-300 ease-out ${
         exiting ? 'opacity-0 scale-[1.02] pointer-events-none' : 'opacity-100 scale-100 cursor-pointer'
@@ -165,7 +165,7 @@ export const StartupSplash: React.FC = () => {
 
         {/* Display Wordmark */}
         <h1 className="zm-splash-wordmark mt-6 text-3xl sm:text-4xl font-black tracking-tight text-white">
-          zero<span className="text-[#EF1D36]">-music</span>
+          kaito<span className="text-[#EF1D36]">-music</span>
         </h1>
 
         {/* Concise Restrained Tagline */}

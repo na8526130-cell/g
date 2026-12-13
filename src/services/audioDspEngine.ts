@@ -7,7 +7,7 @@ import {
 } from '../utils/hlsAttach';
 
 /**
- * Genuine Dual-Deck Web Audio API DSP Engine for zero-music:
+ * Genuine Dual-Deck Web Audio API DSP Engine for kaito-music:
  * - Lossless / Hi-Res clarity EQ + zero-clipping mastering dynamics
  * - Spatial Audio (3D Cinema, Concert Hall, Studio) via M/S widening + acoustic Convolver IR + Haas spread
  * - Apple Music Sing / Karaoke Vocal Volume (0%..100%) via Mid/Side (L-R) vocal-band attenuation

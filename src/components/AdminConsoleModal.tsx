@@ -35,7 +35,6 @@ import {
   Monitor,
   Smartphone,
   Tablet,
-  Eraser,
   ArrowRight,
 } from 'lucide-react';
 
@@ -50,7 +49,7 @@ type AdminNavSection =
 
 type AnalyticsSubTab = 'ranking' | 'traffic';
 type AnnouncementsSubTab = 'banner' | 'features' | 'email';
-type SafetySubTab = 'reports' | 'comments' | 'dms';
+type SafetySubTab = 'reports' | 'comments';
 type ContentSubTab = 'sharedOffline' | 'rooms' | 'playlists' | 'offsets';
 type SystemSubTab = 'maintenance' | 'diagnostics';
 type UserFilter = 'all' | 'banned' | 'withEmail';
@@ -108,8 +107,8 @@ const NAV_GROUPS: Array<{ title: string; items: NavItemConfig[] }> = [
       {
         id: 'safety',
         group: 'ユーザー・安全',
-        label: '通報・コメント・DM監査',
-        description: 'ユーザーからの通報対応、コメント削除、NGワード設定、DM履歴の確認を行えます。',
+        label: '通報・コメント監査',
+        description: 'ユーザーからの通報対応、コメント削除、NGワード設定を行えます。',
         icon: ShieldAlert,
       },
     ],
@@ -174,28 +173,12 @@ export const AdminConsoleModal: React.FC = () => {
   const [overviewData, setOverviewData] = useState<any>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
 
-  // Moderation & DMs
+  // Moderation
   const [moderationData, setModerationData] = useState<any>(null);
   const [loadingModeration, setLoadingModeration] = useState(false);
   const [newNgWord, setNewNgWord] = useState('');
   const [savingNgWord, setSavingNgWord] = useState(false);
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(null);
-
-  const [adminDmData, setAdminDmData] = useState<{
-    totalMessages: number;
-    totalConversations: number;
-    conversations: Array<{
-      conversationId: string;
-      participants: [string, string];
-      messageCount: number;
-      lastTimestamp: string;
-      messages: any[];
-    }>;
-  } | null>(null);
-  const [loadingAdminDms, setLoadingAdminDms] = useState(false);
-  const [selectedAdminConvId, setSelectedAdminConvId] = useState<string | null>(null);
-  const [dmSearchFilter, setDmSearchFilter] = useState('');
-  const [confirmDeleteDmId, setConfirmDeleteDmId] = useState<string | null>(null);
 
   // Shared offline management
   const [sharedOfflineData, setSharedOfflineData] = useState<{
@@ -233,7 +216,6 @@ export const AdminConsoleModal: React.FC = () => {
   const [allowNewRegistrations, setAllowNewRegistrations] = useState(true);
   const [sharedOfflineUploadEnabled, setSharedOfflineUploadEnabled] = useState(true);
   const [commentsEnabled, setCommentsEnabled] = useState(true);
-  const [dmsEnabled, setDmsEnabled] = useState(true);
   const [savingSiteSettings, setSavingSiteSettings] = useState(false);
 
   const [pushToastMessage, setPushToastMessage] = useState('');
@@ -279,22 +261,6 @@ export const AdminConsoleModal: React.FC = () => {
     setLoadingModeration(false);
   }, [isAdmin]);
 
-  const fetchAdminDms = useCallback(async () => {
-    if (!isAdmin) return;
-    setLoadingAdminDms(true);
-    try {
-      const data = await api.getAdminAllDms();
-      setAdminDmData(data);
-      if (!selectedAdminConvId && data.conversations?.length > 0) {
-        setSelectedAdminConvId(data.conversations[0].conversationId);
-      }
-    } catch (e) {
-      console.warn('Failed to load admin DMs:', e);
-    } finally {
-      setLoadingAdminDms(false);
-    }
-  }, [isAdmin, selectedAdminConvId]);
-
   const fetchAdminSharedOffline = useCallback(async () => {
     if (!isAdmin) return;
     setLoadingSharedOffline(true);
@@ -332,7 +298,6 @@ export const AdminConsoleModal: React.FC = () => {
         setAllowNewRegistrations(res.settings.allowNewRegistrations !== false);
         setSharedOfflineUploadEnabled(res.settings.sharedOfflineUploadEnabled !== false);
         setCommentsEnabled(res.settings.commentsEnabled !== false);
-        setDmsEnabled(res.settings.dmsEnabled !== false);
         setSiteSettings(res.settings);
       }
     } catch {}
@@ -347,19 +312,16 @@ export const AdminConsoleModal: React.FC = () => {
       fetchSiteControlSettings();
     } else if (activeNav === 'safety') {
       fetchModeration();
-      if (safetyTab === 'dms') fetchAdminDms();
     } else if (activeNav === 'content') {
       fetchAdminSharedOffline();
       fetchContentOverview();
     }
   }, [
     activeNav,
-    safetyTab,
     fetchOverview,
     fetchModeration,
     fetchAdminSharedOffline,
     fetchSiteControlSettings,
-    fetchAdminDms,
     fetchContentOverview,
   ]);
 
@@ -426,7 +388,6 @@ export const AdminConsoleModal: React.FC = () => {
         allowNewRegistrations,
         sharedOfflineUploadEnabled,
         commentsEnabled,
-        dmsEnabled,
       });
       if (res?.settings) setSiteSettings(res.settings);
       showToast(res.message || '設定を保存しました');
@@ -549,7 +510,7 @@ export const AdminConsoleModal: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `zeromusic_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `kaitomusic_backup_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('バックアップファイルをダウンロードしました');
@@ -881,7 +842,7 @@ export const AdminConsoleModal: React.FC = () => {
                           <ArrowRight className="w-3.5 h-3.5 text-neutral-500 group-hover:text-amber-400 transition-colors" />
                         </div>
                         <p className="text-[11px] text-neutral-400 mt-1">
-                          新規登録・投稿・コメント・DMの制限
+                          新規登録・投稿・コメントの制限
                         </p>
                       </button>
 
@@ -1466,12 +1427,6 @@ export const AdminConsoleModal: React.FC = () => {
                             val: commentsEnabled,
                             set: setCommentsEnabled,
                           },
-                          {
-                            label: 'ダイレクトメッセージ (DM) 送信',
-                            desc: 'OFFにすると、ユーザー間の新規DM送信を一時停止します。',
-                            val: dmsEnabled,
-                            set: setDmsEnabled,
-                          },
                         ].map((row) => (
                           <div key={row.label} className="py-3.5 flex items-center justify-between gap-4">
                             <div>
@@ -1537,7 +1492,7 @@ export const AdminConsoleModal: React.FC = () => {
                           type="text"
                           value={broadcastSubject}
                           onChange={(e) => setBroadcastSubject(e.target.value)}
-                          placeholder="例: 【Zero Music】新機能のお知らせ"
+                          placeholder="例: 【Kaito Music】新機能のお知らせ"
                           className="w-full bg-[#0A0B0E] border border-white/[0.12] text-sm text-white px-3.5 py-2 rounded-lg focus:outline-none focus:border-amber-500"
                           required
                         />
@@ -1785,7 +1740,7 @@ export const AdminConsoleModal: React.FC = () => {
               )}
 
               {/* ============================================================
-                  PAGE 5: SAFETY (通報・コメント・DM監査)
+                  PAGE 5: SAFETY (通報・コメント監査)
                  ============================================================ */}
               {activeNav === 'safety' && (
                 <div className="space-y-6">
@@ -1811,17 +1766,6 @@ export const AdminConsoleModal: React.FC = () => {
                       }`}
                     >
                       コメント & NGワード
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSafetyTab('dms')}
-                      className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        safetyTab === 'dms'
-                          ? 'bg-amber-500 text-black font-bold'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      DM監視・監査
                     </button>
                   </div>
 
@@ -2001,7 +1945,7 @@ export const AdminConsoleModal: React.FC = () => {
                         <div>
                           <h2 className="text-sm font-semibold text-white">NGワード自動伏字フィルター</h2>
                           <p className="text-xs text-neutral-400 mt-0.5">
-                            登録された語句はコメントやDM投稿時に自動で「***」に置き換わります。
+                            登録された語句はコメント投稿時に自動で「***」に置き換わります。
                           </p>
                         </div>
 
@@ -2081,170 +2025,6 @@ export const AdminConsoleModal: React.FC = () => {
                           </div>
                         </div>
                       </div>
-                    </div>
-                  )}
-
-                  {/* DMs Surveillance Sub-Tab */}
-                  {safetyTab === 'dms' && (
-                    <div className="space-y-4">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="text-xs text-neutral-400 font-mono tabular-nums">
-                          スレッド {adminDmData?.totalConversations ?? 0}件 · 総メッセージ {adminDmData?.totalMessages ?? 0}通
-                        </div>
-                        <div className="relative w-full sm:w-72">
-                          <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            value={dmSearchFilter}
-                            onChange={(e) => setDmSearchFilter(e.target.value)}
-                            placeholder="ユーザー名・本文で検索"
-                            className="w-full bg-[#111318] border border-white/[0.1] text-xs text-white pl-9 pr-3 py-2 rounded-lg focus:outline-none focus:border-amber-500"
-                          />
-                        </div>
-                      </div>
-
-                      {loadingAdminDms && !adminDmData ? (
-                        <div className="py-12 text-center text-xs text-neutral-400">読み込み中...</div>
-                      ) : !adminDmData || adminDmData.conversations.length === 0 ? (
-                        <div className="p-12 text-center rounded-xl bg-[#111318] border border-white/[0.08] text-xs text-neutral-500">
-                          DMの履歴はまだありません
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-h-[420px]">
-                          <div className="md:col-span-5 rounded-xl bg-[#111318] border border-white/[0.08] divide-y divide-white/[0.06] max-h-[480px] overflow-y-auto">
-                            {adminDmData.conversations
-                              .filter((conv) => {
-                                if (!dmSearchFilter.trim()) return true;
-                                const q = dmSearchFilter.toLowerCase();
-                                return (
-                                  conv.participants.some((p) => p.toLowerCase().includes(q)) ||
-                                  conv.messages.some((m) => (m.content || '').toLowerCase().includes(q))
-                                );
-                              })
-                              .map((conv) => {
-                                const isSelected = selectedAdminConvId === conv.conversationId;
-                                const lastMsg = conv.messages[conv.messages.length - 1];
-                                return (
-                                  <button
-                                    key={conv.conversationId}
-                                    type="button"
-                                    onClick={() => setSelectedAdminConvId(conv.conversationId)}
-                                    className={`w-full text-left p-3.5 transition-colors cursor-pointer ${
-                                      isSelected ? 'bg-amber-500/10' : 'hover:bg-white/[0.03]'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2 text-xs">
-                                      <span className={`font-semibold ${isSelected ? 'text-amber-300' : 'text-white'}`}>
-                                        {conv.participants[0]} ↔ {conv.participants[1]}
-                                      </span>
-                                      <span className="font-mono tabular-nums text-[11px] text-neutral-500">
-                                        {conv.messageCount}通
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] text-neutral-400 truncate mt-1">
-                                      {lastMsg?.content ||
-                                        (lastMsg?.trackCard ? `楽曲: ${lastMsg.trackCard.title}` : '共有メッセージ')}
-                                    </p>
-                                  </button>
-                                );
-                              })}
-                          </div>
-
-                          <div className="md:col-span-7 rounded-xl bg-[#111318] border border-white/[0.08] flex flex-col max-h-[480px] overflow-hidden">
-                            {(() => {
-                              const activeConv =
-                                adminDmData.conversations.find((c) => c.conversationId === selectedAdminConvId) ||
-                                adminDmData.conversations[0];
-                              if (!activeConv) {
-                                return (
-                                  <div className="flex-1 flex items-center justify-center text-xs text-neutral-500">
-                                    左からスレッドを選んでください
-                                  </div>
-                                );
-                              }
-                              return (
-                                <>
-                                  <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between text-xs">
-                                    <span className="font-semibold text-white">
-                                      {activeConv.participants[0]} ↔ {activeConv.participants[1]}
-                                    </span>
-                                    <span className="text-neutral-500 font-mono tabular-nums">
-                                      {activeConv.messages.length}件
-                                    </span>
-                                  </div>
-                                  <div className="flex-1 p-4 overflow-y-auto divide-y divide-white/[0.06]">
-                                    {activeConv.messages.map((msg) => (
-                                      <div key={msg.id} className="py-3 first:pt-0 space-y-1.5 text-xs">
-                                        <div className="flex items-center justify-between gap-2">
-                                          <div className="text-neutral-400">
-                                            <span className="font-semibold text-white">{msg.sender}</span> →{' '}
-                                            <span>{msg.recipient}</span>
-                                            <span className="ml-2 font-mono tabular-nums text-[11px] text-neutral-500">
-                                              {new Date(msg.timestamp).toLocaleString('ja-JP', {
-                                                month: '2-digit',
-                                                day: '2-digit',
-                                                hour: '2-digit',
-                                                minute: '2-digit',
-                                              })}
-                                            </span>
-                                          </div>
-                                          {confirmDeleteDmId === msg.id ? (
-                                            <div className="flex items-center gap-1.5">
-                                              <button
-                                                type="button"
-                                                onClick={async () => {
-                                                  try {
-                                                    await api.deleteAdminDmMessage(msg.id);
-                                                    setConfirmDeleteDmId(null);
-                                                    showToast('DMを削除しました');
-                                                    fetchAdminDms();
-                                                  } catch (err: any) {
-                                                    showToast(err?.message || '削除に失敗しました');
-                                                  }
-                                                }}
-                                                className="px-2 py-0.5 bg-red-600 text-white rounded text-[11px] font-bold cursor-pointer"
-                                              >
-                                                削除実行
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => setConfirmDeleteDmId(null)}
-                                                className="px-2 py-0.5 bg-white/[0.06] text-neutral-300 rounded text-[11px] cursor-pointer"
-                                              >
-                                                取消
-                                              </button>
-                                            </div>
-                                          ) : (
-                                            <button
-                                              type="button"
-                                              onClick={() => setConfirmDeleteDmId(msg.id)}
-                                              className="text-neutral-500 hover:text-red-400 cursor-pointer"
-                                              title="削除"
-                                            >
-                                              <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
-                                          )}
-                                        </div>
-                                        {msg.content && <p className="text-neutral-200 break-words">{msg.content}</p>}
-                                        {msg.trackCard && (
-                                          <div className="text-[11px] text-neutral-400">
-                                            共有曲: {msg.trackCard.title} ({msg.trackCard.artist})
-                                          </div>
-                                        )}
-                                        {msg.playlistCard && (
-                                          <div className="text-[11px] text-neutral-400">
-                                            共有プレイリスト: {msg.playlistCard.name} ({msg.playlistCard.trackCount}曲)
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                </>
-                              );
-                            })()}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
@@ -2440,28 +2220,10 @@ export const AdminConsoleModal: React.FC = () => {
                                 <div className="min-w-0">
                                   <p className="text-sm font-semibold text-white truncate">{room.name}</p>
                                   <p className="text-[11px] text-neutral-400 mt-0.5 truncate">
-                                    ホスト: {room.hostUsername} · 参加者 {room.participantCount}人 · チャット{' '}
-                                    {room.chatCount}件 · キュー {room.queueCount}曲
+                                    ホスト: {room.hostUsername} · 参加者 {room.participantCount}人 · キュー {room.queueCount}曲
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      try {
-                                        const res = await api.clearAdminRoomChat(room.id);
-                                        showToast(res.message);
-                                        fetchContentOverview();
-                                      } catch (err: any) {
-                                        showToast(err?.message || 'チャット消去に失敗しました');
-                                      }
-                                    }}
-                                    className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-neutral-200 flex items-center gap-1.5 cursor-pointer"
-                                  >
-                                    <Eraser className="w-3.5 h-3.5" />
-                                    <span>チャット消去</span>
-                                  </button>
-
                                   {isConfirm ? (
                                     <>
                                       <button

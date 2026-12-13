@@ -75,7 +75,7 @@ export const CompactCompanionModal: React.FC = () => {
           });
           setTimeout(() => refreshConnectDevices(), 450);
         } catch {
-          showToast('Zero Connect 送信に失敗しました', 'warning', 2000);
+          showToast('Kaito Connect 送信に失敗しました', 'warning', 2000);
         } finally {
           setSendingCmd(false);
         }
@@ -120,7 +120,7 @@ export const CompactCompanionModal: React.FC = () => {
   const displayTrack = selectedRemote?.currentTrack || currentTrack;
   const displayPlaying = selectedRemote ? Boolean(selectedRemote.isPlaying) : isPlaying;
   const displayTitle = displayTrack?.title || '待機中';
-  const displayArtist = displayTrack?.artist || 'Zero Music';
+  const displayArtist = displayTrack?.artist || 'Kaito Music';
 
   const handleCopyCompanionUrl = (mode: 'watch' | 'console') => {
     const url = `${window.location.origin}/?connect=${encodeURIComponent(pairingCode)}&mode=${mode}`;
@@ -190,7 +190,7 @@ export const CompactCompanionModal: React.FC = () => {
         </div>
 
         <div className="p-5 space-y-5 overflow-y-auto">
-          {/* Target Device Selector via Zero Connect */}
+          {/* Target Device Selector via Kaito Connect */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-neutral-900/80 border border-neutral-800 text-xs">
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <Wifi className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -302,7 +302,7 @@ export const CompactCompanionModal: React.FC = () => {
 
               <div className="text-center space-y-2 max-w-sm">
                 <p className="text-xs text-neutral-300 leading-relaxed">
-                  Wear OS / スマートウォッチやサブ端末のブラウザから下記専用URLを開くと、Zero Connect 経由で母艦端末を遠隔操作できます。PWAキャッシュ済み {offlineCount}曲のオフライン再生にも対応。
+                  Wear OS / スマートウォッチやサブ端末のブラウザから下記専用URLを開くと、Kaito Connect 経由で母艦端末を遠隔操作できます。PWAキャッシュ済み {offlineCount}曲のオフライン再生にも対応。
                 </p>
                 <button
                   type="button"

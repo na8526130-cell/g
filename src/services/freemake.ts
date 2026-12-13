@@ -3,6 +3,7 @@ import { recordDownloadHistory } from './downloadHistory';
 import { Track } from '../types/music';
 import {
   extractYtVideoId,
+  fetchHlsBlobViaBridge,
   fetchStreamBlobViaBridge,
   isGasEnvironment,
   pickAudioStreamFormat,
@@ -287,7 +288,7 @@ export async function probeFreemakeTrack(params: {
           resolvedSiteName: probeData?.resolvedSiteName || 'YouTube',
           resolvedUrl: probeData?.resolvedUrl || `https://www.youtube.com/watch?v=${ytVid}`,
           resolvedArtist: dAuthor || null,
-          thumbnailUrl: probeData?.thumbnailUrl || `https://i.ytimg.com/vi/${ytVid}/hqdefault.jpg`,
+          thumbnailUrl: probeData?.thumbnailUrl || `https://i.ytimg.com/vi/${ytVid}/maxresdefault.jpg`,
           album: probeData?.album || null,
           playlistId: probeData?.playlistId || null,
           playlistTitle: probeData?.playlistTitle || null,
@@ -586,6 +587,8 @@ interface ServerJobProgress {
   sourceLabel?: string;
   filename?: string;
   error?: string;
+  previewAvailable?: boolean;
+  requiresCookieOrCobalt?: boolean;
 }
 
 class FreemakeStatelessFallbackError extends Error {
@@ -622,7 +625,15 @@ function waitForServerJobCompletion(
       if (p.stage === 'ready') {
         finish(() => resolve(p));
       } else if (p.stage === 'error') {
-        finish(() => reject(new Error(p.error || p.message || 'ダウンロードに失敗しました')));
+        finish(() => {
+          const err = new Error(p.error || p.message || 'ダウンロードに失敗しました') as Error & {
+            previewAvailable?: boolean;
+            requiresCookieOrCobalt?: boolean;
+          };
+          err.previewAvailable = Boolean(p.previewAvailable);
+          err.requiresCookieOrCobalt = Boolean(p.requiresCookieOrCobalt);
+          reject(err);
+        });
       }
     };
 
@@ -1041,6 +1052,11 @@ export async function downloadWithFreemake(params: {
       ? 360
       : 0;
 
+  const allowYtDirectBridge =
+    !params.enabledSites ||
+    params.enabledSites.length === 0 ||
+    params.enabledSites.includes('youtube-direct');
+
   const downloadViaYtBridge = async (videoIdToFetch: string): Promise<FetchedJobFile> => {
     emit({
       stage: 'fetching',
@@ -1048,87 +1064,300 @@ export async function downloadWithFreemake(params: {
       message: 'ブラウザ直接ブリッジ (Origin:null) でストリームを解析中...',
     });
 
-    const resolved = await resolveDirectYtStreams(videoIdToFetch, { needVideo: isVideoFmt });
-    if (!resolved) {
-      throw new Error('直接ストリームを取得できませんでした');
+    type BridgeAttempt =
+      | {
+          kind: 'direct';
+          url: string;
+          mimeType: string;
+          contentLength: number;
+          sourceLabel: string;
+          isMuxed?: boolean;
+        }
+      | {
+          kind: 'hls';
+          manifestUrl: string;
+          sourceLabel: string;
+        };
+
+    let lastBridgeError: any = null;
+
+    for (let refreshPass = 0; refreshPass < 2; refreshPass++) {
+      const resolved = await resolveDirectYtStreams(videoIdToFetch, {
+        needVideo: isVideoFmt,
+        forceRefresh: refreshPass === 1,
+      });
+      if (!resolved) {
+        lastBridgeError = new Error('直接ストリームを取得できませんでした');
+        continue;
+      }
+
+      const attempts: BridgeAttempt[] = [];
+      const seenAttemptUrls = new Set<string>();
+      const pushAttempt = (a: BridgeAttempt) => {
+        const key = a.kind === 'direct' ? `d:${a.url}` : `h:${a.manifestUrl}`;
+        if (!key || key.endsWith(':') || seenAttemptUrls.has(key)) return;
+        seenAttemptUrls.add(key);
+        attempts.push(a);
+      };
+
+      if (isVideoFmt) {
+        const topV = pickVideoStreamFormat(resolved, maxHeight);
+        if (topV) {
+          pushAttempt({
+            kind: 'direct',
+            url: topV.url,
+            mimeType: topV.mimeType || 'video/mp4',
+            contentLength: 0,
+            sourceLabel: `YouTube 動画直接取得 (${topV.label} / ${topV.clientKey})`,
+          });
+        }
+        const videoPool = [...resolved.combined, ...resolved.hqList].filter(
+          (t) => !t.isHls && t.hasAudio
+        );
+        const verifiedVideos = videoPool.filter((t) => t.verified);
+        const unverifiedVideos = videoPool.filter((t) => !t.verified);
+        for (const v of verifiedVideos) {
+          pushAttempt({
+            kind: 'direct',
+            url: v.url,
+            mimeType: v.mimeType || 'video/mp4',
+            contentLength: 0,
+            sourceLabel: `YouTube 動画直接取得 (${v.label} / ${v.clientKey})`,
+          });
+        }
+        if (resolved.hlsManifestUrl) {
+          pushAttempt({
+            kind: 'hls',
+            manifestUrl: resolved.hlsManifestUrl,
+            sourceLabel: `YouTube HLS 動画取得 (${resolved.clientKey})`,
+          });
+        }
+        for (const v of unverifiedVideos) {
+          pushAttempt({
+            kind: 'direct',
+            url: v.url,
+            mimeType: v.mimeType || 'video/mp4',
+            contentLength: 0,
+            sourceLabel: `YouTube 動画直接取得 (${v.label} / ${v.clientKey})`,
+          });
+        }
+      } else {
+        const topA = pickAudioStreamFormat(resolved, 'high', { preferHls: false });
+        if (topA && !topA.isHls) {
+          pushAttempt({
+            kind: 'direct',
+            url: topA.url,
+            mimeType: topA.mimeType || 'audio/mp4',
+            contentLength: topA.contentLength || 0,
+            sourceLabel: `YouTube 音声直接取得 (${topA.label} / ${topA.clientKey})`,
+            isMuxed: topA.isMuxed,
+          });
+        }
+
+        const directAudios = resolved.audioList.filter((t) => !t.isHls);
+        const verifiedPureA = directAudios.filter((t) => t.verified && !t.isMuxed);
+        const unverifiedPureA = directAudios.filter((t) => !t.verified && !t.isMuxed);
+        const verifiedMuxA = directAudios.filter((t) => t.verified && t.isMuxed);
+        const unverifiedMuxA = directAudios.filter((t) => !t.verified && t.isMuxed);
+
+        for (const a of verifiedPureA.slice(0, 4)) {
+          pushAttempt({
+            kind: 'direct',
+            url: a.url,
+            mimeType: a.mimeType || 'audio/mp4',
+            contentLength: a.contentLength || 0,
+            sourceLabel: `YouTube 音声直接取得 (${a.label} / ${a.clientKey})`,
+          });
+        }
+
+        const hlsAudioUrl = resolved.hlsAudioManifestUrl || resolved.hlsManifestUrl;
+        if (hlsAudioUrl) {
+          pushAttempt({
+            kind: 'hls',
+            manifestUrl: hlsAudioUrl,
+            sourceLabel: `YouTube HLS 音声取得 (${resolved.clientKey})`,
+          });
+        }
+        if (resolved.hlsManifestUrl && resolved.hlsManifestUrl !== hlsAudioUrl) {
+          pushAttempt({
+            kind: 'hls',
+            manifestUrl: resolved.hlsManifestUrl,
+            sourceLabel: `YouTube HLS 音声取得 (${resolved.clientKey})`,
+          });
+        }
+
+        for (const a of [...unverifiedPureA.slice(0, 3), ...verifiedMuxA.slice(0, 2), ...unverifiedMuxA.slice(0, 1)]) {
+          pushAttempt({
+            kind: 'direct',
+            url: a.url,
+            mimeType: a.mimeType || 'audio/mp4',
+            contentLength: a.contentLength || 0,
+            sourceLabel: `YouTube 音声直接取得 (${a.label} / ${a.clientKey})`,
+            isMuxed: a.isMuxed,
+          });
+        }
+      }
+
+      if (attempts.length === 0) {
+        lastBridgeError = new Error('再生可能なストリームが見つかりませんでした');
+        continue;
+      }
+
+      for (const attempt of attempts.slice(0, 6)) {
+        try {
+          emit({
+            stage: 'downloading',
+            percent: 32,
+            sourceLabel: attempt.sourceLabel,
+            totalBytes: attempt.kind === 'direct' ? attempt.contentLength || undefined : undefined,
+            message:
+              attempt.kind === 'hls'
+                ? 'HLSストリームを受信中 (ダイレクトチャンク結合)...'
+                : 'ストリームを受信中 (ダイレクトチャンク取得)...',
+          });
+
+          let rawBlob: Blob;
+          let rawMime: string;
+          let bridgeExt: string;
+
+          if (attempt.kind === 'hls') {
+            const hlsRes = await fetchHlsBlobViaBridge(attempt.manifestUrl, {
+              preferAudioOnly: !isVideoFmt,
+              maxHeight,
+              onProgress: (receivedBytes, totalBytes) => {
+                const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.5;
+                emit({
+                  stage: 'downloading',
+                  percent: 32 + ratio * 55,
+                  receivedBytes,
+                  totalBytes: totalBytes || undefined,
+                  message: 'HLSストリームを受信中...',
+                });
+              },
+            });
+            rawBlob = hlsRes.blob;
+            rawMime = hlsRes.mimeType;
+            bridgeExt = hlsRes.ext;
+          } else {
+            rawBlob = await fetchStreamBlobViaBridge(attempt.url, {
+              mimeType: attempt.mimeType,
+              contentLength: attempt.contentLength,
+              onProgress: (receivedBytes, totalBytes) => {
+                const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.5;
+                emit({
+                  stage: 'downloading',
+                  percent: 32 + ratio * 55,
+                  receivedBytes,
+                  totalBytes: totalBytes || undefined,
+                  message: 'ストリームを受信中 (ダイレクト)...',
+                });
+              },
+            });
+            rawMime = (rawBlob.type || attempt.mimeType || '').toLowerCase();
+            bridgeExt = isVideoFmt
+              ? rawMime.includes('webm')
+                ? 'webm'
+                : 'mp4'
+              : rawMime.includes('webm') || rawMime.includes('opus')
+              ? 'webm'
+              : 'm4a';
+          }
+
+          if (!rawBlob || rawBlob.size < 1024) {
+            throw new Error('取得したメディアデータが空です');
+          }
+
+          const resolvedTitle =
+            params.title || String(resolved.videoDetails?.title || '') || videoIdToFetch;
+          const resolvedArtist =
+            params.artist || String(resolved.videoDetails?.author || '');
+          const cleanBase =
+            `${resolvedArtist ? `${resolvedArtist} - ` : ''}${resolvedTitle}`
+              .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 100) || videoIdToFetch;
+          const bestArtUrl =
+            params.thumbnail || `https://i.ytimg.com/vi/${videoIdToFetch}/maxresdefault.jpg`;
+
+          // If FFmpeg is available on server and user wanted another format (e.g. mp3_320) or we received raw .ts/webm/muxed audio, convert cleanly
+          const needsServerTranscode =
+            !cachedEngineCaps?.isVercel &&
+            Boolean(cachedEngineCaps?.ffmpegAvailable) &&
+            rawBlob.size < 60 * 1024 * 1024 &&
+            (bridgeExt !== ext ||
+              (!isVideoFmt && attempt.kind === 'direct' && Boolean(attempt.isMuxed)));
+
+          if (needsServerTranscode) {
+            try {
+              emit({
+                stage: 'converting',
+                percent: 88,
+                sourceLabel: attempt.sourceLabel,
+                message: `FFmpeg で .${ext.toUpperCase()} へ変換・タグ埋め込み中...`,
+              });
+              const qs = new URLSearchParams({
+                filename: `${cleanBase}.${bridgeExt}`,
+                format: params.format,
+                title: resolvedTitle,
+                artist: resolvedArtist,
+                album: params.album || 'Freemake オフライン保存',
+                thumbnail: bestArtUrl,
+              });
+              const convResp = await fetch(`/api/freemake/convert-upload?${qs.toString()}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: rawBlob,
+              });
+              if (convResp.ok) {
+                const ct = (convResp.headers.get('Content-Type') || '').toLowerCase();
+                if (!ct.includes('application/json')) {
+                  const convBlob = await convResp.blob();
+                  if (convBlob.size > 1024) {
+                    const durHeader =
+                      Number(convResp.headers.get('X-Freemake-Duration-Sec') || 0) || 0;
+                    return {
+                      blob: convBlob,
+                      filename: `${cleanBase}.${ext}`,
+                      sourceKind: 'youtube-direct',
+                      sourceLabel: attempt.sourceLabel,
+                      durationSec:
+                        durHeader ||
+                        Number(resolved.videoDetails?.lengthSeconds || 0) ||
+                        params.durationSeconds ||
+                        0,
+                      passthrough: false,
+                      artworkUrl: bestArtUrl,
+                      album: params.album || undefined,
+                    };
+                  }
+                }
+              }
+            } catch {
+              // Fall back cleanly to raw bridge blob below
+            }
+          }
+
+          return {
+            blob: rawBlob,
+            filename: `${cleanBase}_freemake.${bridgeExt}`,
+            sourceKind: 'youtube-direct',
+            sourceLabel: attempt.sourceLabel,
+            durationSec:
+              Number(resolved.videoDetails?.lengthSeconds || 0) ||
+              params.durationSeconds ||
+              0,
+            passthrough: true,
+            artworkUrl: bestArtUrl,
+            album: params.album || undefined,
+          };
+        } catch (attemptErr: any) {
+          lastBridgeError = attemptErr;
+        }
+      }
     }
 
-    let pickedUrl = '';
-    let pickedMime = isVideoFmt ? 'video/mp4' : 'audio/mp4';
-    let pickedLen = 0;
-    let sourceLabel = `YouTube Bridge (${resolved.clientKey})`;
-
-    if (isVideoFmt) {
-      const vFmt = pickVideoStreamFormat(resolved, maxHeight);
-      if (!vFmt) throw new Error('再生可能な動画ストリームが見つかりませんでした');
-      pickedUrl = vFmt.url;
-      pickedMime = vFmt.mimeType || 'video/mp4';
-      sourceLabel = `YouTube 動画直接取得 (${vFmt.label} / ${vFmt.clientKey})`;
-    } else {
-      const aFmt = pickAudioStreamFormat(resolved, 'high');
-      if (!aFmt) throw new Error('再生可能な音声ストリームが見つかりませんでした');
-      pickedUrl = aFmt.url;
-      pickedMime = aFmt.mimeType || 'audio/mp4';
-      pickedLen = aFmt.contentLength || 0;
-      sourceLabel = `YouTube 音声直接取得 (${aFmt.label} / ${aFmt.clientKey})`;
-    }
-
-    emit({
-      stage: 'downloading',
-      percent: 32,
-      sourceLabel,
-      totalBytes: pickedLen || undefined,
-      message: 'ストリームを受信中 (ダイレクトチャンク取得)...',
-    });
-
-    const blob = await fetchStreamBlobViaBridge(pickedUrl, {
-      mimeType: pickedMime,
-      contentLength: pickedLen,
-      onProgress: (receivedBytes, totalBytes) => {
-        const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.5;
-        emit({
-          stage: 'downloading',
-          percent: 32 + ratio * 63,
-          receivedBytes,
-          totalBytes: totalBytes || undefined,
-          message: 'ストリームを受信中 (ダイレクト)...',
-        });
-      },
-    });
-
-    const resolvedMime = (blob.type || pickedMime || '').toLowerCase();
-    const bridgeExt = isVideoFmt
-      ? resolvedMime.includes('webm')
-        ? 'webm'
-        : 'mp4'
-      : resolvedMime.includes('webm') || resolvedMime.includes('opus')
-      ? 'webm'
-      : 'm4a';
-
-    const resolvedTitle =
-      params.title || String(resolved.videoDetails?.title || '') || videoIdToFetch;
-    const resolvedArtist =
-      params.artist || String(resolved.videoDetails?.author || '');
-    const cleanBase =
-      `${resolvedArtist ? `${resolvedArtist} - ` : ''}${resolvedTitle}`
-        .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 100) || videoIdToFetch;
-
-    return {
-      blob,
-      filename: `${cleanBase}_freemake.${bridgeExt}`,
-      sourceKind: 'youtube-direct',
-      sourceLabel,
-      durationSec:
-        Number(resolved.videoDetails?.lengthSeconds || 0) ||
-        params.durationSeconds ||
-        0,
-      passthrough: true,
-      artworkUrl: params.thumbnail || `https://i.ytimg.com/vi/${videoIdToFetch}/hqdefault.jpg`,
-      album: params.album || undefined,
-    };
+    throw lastBridgeError || new Error('直接ストリームの取得に失敗しました');
   };
 
   try {
@@ -1141,7 +1370,7 @@ export async function downloadWithFreemake(params: {
     let fetched: FetchedJobFile | null = null;
 
     // In GAS, use the browser Origin:null bridge first for YouTube downloads (avoids 24MB GAS limit & Google IP blocks)
-    if (isGasEnvironment() && ytVid && !params.allowPreviewFallback) {
+    if (isGasEnvironment() && ytVid && allowYtDirectBridge && !params.allowPreviewFallback) {
       try {
         fetched = await downloadViaYtBridge(ytVid);
       } catch {}
@@ -1222,7 +1451,7 @@ export async function downloadWithFreemake(params: {
           }
         }
       } catch (serverErr: any) {
-        if (ytVid) {
+        if (ytVid && allowYtDirectBridge && !params.allowPreviewFallback) {
           try {
             fetched = await downloadViaYtBridge(ytVid);
           } catch {

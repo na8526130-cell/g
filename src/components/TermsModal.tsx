@@ -4,16 +4,14 @@ import {
   X,
   FileText,
   ShieldCheck,
-  Eye,
   Lock,
-  AlertCircle,
   ExternalLink,
   CheckCircle2,
 } from 'lucide-react';
 
 export const TermsModal: React.FC = () => {
   const { termsModalOpen, setTermsModalOpen } = usePlayer();
-  const [activeTab, setActiveTab] = useState<'terms' | 'dm_audit' | 'community' | 'privacy'>('terms');
+  const [activeTab, setActiveTab] = useState<'terms' | 'community' | 'privacy'>('terms');
 
   if (!termsModalOpen) return null;
 
@@ -34,13 +32,13 @@ export const TermsModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                <span>Zero Music サービス利用規約 & ガイドライン</span>
+                <span>Kaito Music サービス利用規約 & ガイドライン</span>
                 <span className="text-[10px] px-2 py-0.5 rounded bg-neutral-800 text-neutral-300 font-mono">
                   v2.0 改定版
                 </span>
               </h2>
               <p className="text-[11px] text-neutral-400">
-                本サービスをご利用いただくにあたっての利用条件・プライバシー規程・DM監視監査ポリシー
+                本サービスをご利用いただくにあたっての利用条件・コミュニティ規程・プライバシーポリシー
               </p>
             </div>
           </div>
@@ -66,22 +64,6 @@ export const TermsModal: React.FC = () => {
           >
             <FileText className="w-3.5 h-3.5" />
             <span>利用規約（全文）</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('dm_audit')}
-            className={`pb-2.5 px-3 font-semibold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 ${
-              activeTab === 'dm_audit'
-                ? 'text-purple-400 border-purple-500'
-                : 'text-neutral-400 border-transparent hover:text-neutral-200'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>DM・通信監査ポリシー</span>
-            <span className="px-1.5 py-0.2 rounded text-[9px] bg-purple-500/20 text-purple-300 font-mono">
-              管理者閲覧
-            </span>
           </button>
 
           <button
@@ -117,7 +99,7 @@ export const TermsModal: React.FC = () => {
           {activeTab === 'terms' && (
             <div className="space-y-4">
               <div className="p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-300 text-xs">
-                本規約は、Zero Music（以下「当サービス」）が提供する音楽再生、歌詞同期、プレイリスト共有、リスニングルーム、DM（ダイレクトメッセージ）、弾幕コメント機能の利用条件を定めるものです。利用者は、当サービスを利用することにより、本規約の全条項に同意したものとみなされます。
+                本規約は、Kaito Music（以下「当サービス」）が提供する音楽再生、歌詞同期、プレイリスト共有、リスニングルーム、弾幕コメント機能の利用条件を定めるものです。利用者は、当サービスを利用することにより、本規約の全条項に同意したものとみなされます。
               </div>
 
               <section className="space-y-1.5">
@@ -173,7 +155,7 @@ export const TermsModal: React.FC = () => {
                   <li>スパム、不正URL、フィッシング詐欺リンク、宣伝広告を目的とした投稿</li>
                   <li>他のユーザーや当サービス運営者になりすます行為</li>
                   <li>ボットやクローラーを用いたサーバーへの過剰なリクエスト、サービスの妨害</li>
-                  <li>弾幕コメントやDM、リスニングルームにおける嫌がらせや荒らし行為</li>
+                  <li>弾幕コメントやリスニングルームにおける嫌がらせや荒らし行為</li>
                 </ul>
               </section>
 
@@ -186,53 +168,11 @@ export const TermsModal: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 2: DM & Surveillance Policy */}
-          {activeTab === 'dm_audit' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-purple-950/30 border border-purple-500/40 text-purple-200 text-xs space-y-2">
-                <div className="flex items-center gap-2 font-bold text-sm text-purple-300">
-                  <Eye className="w-4 h-4 text-purple-400" />
-                  <span>ダイレクトメッセージ（DM）管理者監査および監視権限について</span>
-                </div>
-                <p className="leading-relaxed">
-                  Zero Musicでは、青少年保護、誹謗中傷・ハラスメント抑止、違法URL送信の防止、および安全なコミュニティ維持を目的として、**システム管理者（Admin）が全ユーザー間のダイレクトメッセージ送受信内容をすべて閲覧・監査・強制削除できる設計**を採用しています。
-                </p>
-              </div>
-
-              <section className="space-y-2">
-                <h4 className="font-bold text-white text-xs sm:text-sm">1. 監査の対象となる情報</h4>
-                <ul className="list-disc list-inside space-y-1 text-xs text-neutral-400 pl-2">
-                  <li>ダイレクトメッセージ（DM）の送受信者、タイムスタンプ、本文テキスト</li>
-                  <li>DM内で送受信されたシェア楽曲カード情報（曲名・アーティスト名・動画ID）</li>
-                  <li>DM内で交換されたプレイリスト情報および収録曲</li>
-                  <li>メッセージに付与された絵文字リアクションおよび既読ログ</li>
-                </ul>
-              </section>
-
-              <section className="space-y-2">
-                <h4 className="font-bold text-white text-xs sm:text-sm">2. 監査の実施目的</h4>
-                <ul className="list-disc list-inside space-y-1 text-xs text-neutral-400 pl-2">
-                  <li>ユーザーからの通報を受けた際の事実関係の調査およびトラブルの早期解決</li>
-                  <li>詐欺、フィッシングサイト誘導、違法コンテンツ配布、恐喝等の犯罪的行為の未然防止</li>
-                  <li>自動NGワードフィルターを回避した迷惑メッセージや嫌がらせメッセージの検知・強制削除</li>
-                  <li>悪質ユーザーに対するアカウント停止（Ban）処置のための証拠保全</li>
-                </ul>
-              </section>
-
-              <section className="space-y-2">
-                <h4 className="font-bold text-white text-xs sm:text-sm">3. 利用者の同意と承諾</h4>
-                <p className="text-neutral-400 text-xs leading-relaxed">
-                  ユーザーは当サービスのアカウントを作成、またはDM機能を利用することにより、管理者による上記の閲覧・監視・監査および必要に応じたメッセージ削除措置に対して無条件に同意したものとします。
-                </p>
-              </section>
-            </div>
-          )}
-
-          {/* TAB 3: Community Guidelines */}
+          {/* TAB 2: Community Guidelines */}
           {activeTab === 'community' && (
             <div className="space-y-4">
               <div className="p-3.5 rounded-xl bg-neutral-900 border border-neutral-800 text-neutral-300 text-xs">
-                Zero Musicはすべての音楽ファンが心地よく音楽を語り合えるコミュニティを目指しています。弾幕コメント、リスニングパーティー、DMを利用する際は以下のガイドラインを遵守してください。
+                Kaito Musicはすべての音楽ファンが心地よく音楽を語り合えるコミュニティを目指しています。弾幕コメントやリスニングパーティーを利用する際は以下のガイドラインを遵守してください。
               </div>
 
               <section className="space-y-1.5">
@@ -257,7 +197,6 @@ export const TermsModal: React.FC = () => {
                   <li>画面を埋め尽くすような過度な連続投稿や無意味な文字列の連投（弾幕荒らし）</li>
                   <li>特定のアーティストや他ユーザーに対する攻撃的・差別的な暴言・誹謗中傷</li>
                   <li>リスニングパーティールームでの不快な音源の強制再生や迷惑行為</li>
-                  <li>相手が望まない過度なDM送信（拒否された場合は即時停止してください）</li>
                 </ul>
               </section>
 
@@ -276,7 +215,7 @@ export const TermsModal: React.FC = () => {
               <section className="space-y-1.5">
                 <h4 className="font-bold text-white text-xs sm:text-sm">1. 取得する情報</h4>
                 <p className="text-neutral-400 text-xs leading-relaxed">
-                  当サービスは、ユーザー登録時に入力されたユーザー名、パスワード（ハッシュ化保護）、任意で登録されたメールアドレス、作成されたプレイリスト、再生統計、コメント、およびメッセージ履歴を適切に保存・管理します。
+                  当サービスは、ユーザー登録時に入力されたユーザー名、パスワード（ハッシュ化保護）、任意で登録されたメールアドレス、作成されたプレイリスト、再生統計、およびコメント履歴を適切に保存・管理します。
                 </p>
               </section>
 
@@ -284,7 +223,7 @@ export const TermsModal: React.FC = () => {
                 <h4 className="font-bold text-white text-xs sm:text-sm">2. 情報の利用目的</h4>
                 <ul className="list-disc list-inside space-y-1 text-xs text-neutral-400 pl-2">
                   <li>クラウドプレイリスト同期およびパーソナライズされた音楽体験の提供</li>
-                  <li>リアルタイム同時試聴（リスニングパーティー）およびDM通知の配信</li>
+                  <li>リアルタイム同時試聴（リスニングパーティー）の同期配信</li>
                   <li>不正アクセス防止、モデレーション、およびシステムの安定運用</li>
                 </ul>
               </section>
@@ -303,7 +242,7 @@ export const TermsModal: React.FC = () => {
         <div className="px-5 py-3.5 border-t border-neutral-800 bg-neutral-950 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1.5 text-neutral-400 text-[11px]">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Zero Music は安心・健全な音楽体験をお届けします</span>
+            <span>Kaito Music は安心・健全な音楽体験をお届けします</span>
           </div>
           <button
             type="button"

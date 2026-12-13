@@ -27,7 +27,7 @@ export interface BackupSharedOfflineTrack {
 }
 
 export interface UserBackupEnvelope {
-  app: 'ZeroMusic';
+  app: 'KaitoMusic';
   version: 1;
   exportedAt: string;
   username: string;
@@ -309,7 +309,7 @@ export function buildUserBackupEnvelope(
   sharedOfflineTracks?: BackupSharedOfflineTrack[]
 ): UserBackupEnvelope {
   return {
-    app: 'ZeroMusic',
+    app: 'KaitoMusic',
     version: 1,
     exportedAt: new Date().toISOString(),
     username: safeStr(username, 120) || 'guest',
@@ -331,7 +331,7 @@ export function downloadUserBackupJson(
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   const dateTag = new Date().toISOString().slice(0, 10);
   const safeUser = (safeStr(username, 40) || 'guest').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = `zeromusic_backup_${safeUser}_${dateTag}.json`;
+  const filename = `kaitomusic_backup_${safeUser}_${dateTag}.json`;
 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -362,7 +362,7 @@ export function inspectUserBackupJson(rawText: string): UserBackupPreview {
       return value;
     });
   } catch {
-    throw new Error('JSONの形式が正しくありません。正しいZero MusicのJSONファイルを選択してください');
+    throw new Error('JSONの形式が正しくありません。正しいKaito MusicのJSONファイルを選択してください');
   }
 
   if (!isPlainRecord(parsed)) {
@@ -398,7 +398,7 @@ export function inspectUserBackupJson(rawText: string): UserBackupPreview {
   ];
   const hasAnyLibraryField = knownKeys.some((k) => k in sourceLib) || rawSharedSource.length > 0;
   if (!hasAnyLibraryField) {
-    throw new Error('Zero Musicのライブラリデータ（プレイリスト・お気に入り・共有オフライン等）が見つかりませんでした');
+    throw new Error('Kaito Musicのライブラリデータ（プレイリスト・お気に入り・共有オフライン等）が見つかりませんでした');
   }
 
   const normalizedLibrary: SyncedAccountLibrary = {};
@@ -536,7 +536,6 @@ export function inspectUserBackupJson(rawText: string): UserBackupPreview {
       canvasEnabled: typeof s.canvasEnabled === 'boolean' ? s.canvasEnabled : undefined,
       backgroundPlaybackEnabled:
         typeof s.backgroundPlaybackEnabled === 'boolean' ? s.backgroundPlaybackEnabled : undefined,
-      dmUiVisible: typeof s.dmUiVisible === 'boolean' ? s.dmUiVisible : undefined,
     };
   }
 

@@ -14,44 +14,6 @@ export interface TrackComment {
   color?: string;
 }
 
-export interface DirectMessage {
-  id: string;
-  conversationId: string;
-  sender: string;
-  recipient: string;
-  content?: string;
-  trackCard?: {
-    videoId: string;
-    title: string;
-    artist: string;
-    thumbnail: string;
-    duration?: string;
-  };
-  playlistCard?: {
-    id: string;
-    name: string;
-    author: string;
-    trackCount: number;
-    thumbnail?: string;
-    tracks: Track[];
-  };
-  timestamp: string;
-  read: boolean;
-  reactions: Record<string, string[]>;
-}
-
-export interface ConversationSummary {
-  withUser: string;
-  lastMessage: DirectMessage;
-  unreadCount: number;
-  isOnline: boolean;
-  nowPlaying?: {
-    title: string;
-    artist: string;
-    videoId: string;
-  };
-}
-
 export interface ListeningPartyRoom {
   id: string;
   name: string;
@@ -123,7 +85,7 @@ export interface SocialNotification {
   id: string;
   recipient: string;
   sender: string;
-  type: 'dm' | 'comment_like' | 'room_invite' | 'follow' | 'broadcast';
+  type: 'comment_like' | 'room_invite' | 'follow' | 'broadcast';
   title: string;
   body: string;
   data?: any;

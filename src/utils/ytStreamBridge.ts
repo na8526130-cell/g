@@ -1,16 +1,22 @@
 /**
- * Zero-Server Origin:null Sandboxed Iframe InnerTube Stream Bridge
+ * Kaito-Music Origin:null Sandboxed Iframe InnerTube Stream Bridge
  * Mirrors the KaiteTube reference stream resolver:
  * - Hidden sandbox="allow-scripts" iframe with referrer="no-referrer" (Origin: null)
  * - Simple-request CORS POSTs (text/plain;charset=UTF-8, no credentials) from the user's own IP
  * - Dual API bases (www.googleapis.com / youtubei.googleapis.com)
  * - Modern client stack (ANDROID_VR 1.60.19, ANDROID 20.03.35, IOS 20.03.02, VISIONOS 1.02, TVHTML5, etc.)
  * - visitor_id handshake + LOGIN_REQUIRED/UNPLAYABLE retry
- * - Parallel &range=0-1023 pre-probing + ranged chunked Blob downloading
+ * - Parallel &range=0-1023 pre-probing + ranged chunked Blob downloading + temporary LRU/IDB stream cache
  */
 
 import Hls from 'hls.js';
 import { AudioQualityMode } from '../types/music';
+import {
+  getTempCachedStream,
+  putTempCachedStream,
+  STREAM_TTL_MANIFEST_MS,
+  STREAM_TTL_SEGMENT_MS,
+} from './streamTempCache';
 
 const YT_API_BASES = [
   'https://www.googleapis.com/youtubei/v1',
@@ -187,7 +193,7 @@ const visitorDataByClient: Record<string, string> = {};
 
 const resolvedStreamCache = new Map<string, ResolvedDirectYtStreams>();
 const resolvedStreamInflight = new Map<string, Promise<ResolvedDirectYtStreams | null>>();
-const STREAM_CACHE_TTL_MS = 12 * 60 * 1000;
+const STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
 
 export function isGasEnvironment(): boolean {
   if (typeof window === 'undefined') return false;
@@ -287,7 +293,7 @@ function ensureBridgeFrame(): HTMLIFrameElement | null {
     if (!parent) return null;
     bridgeReady = false;
     const f = document.createElement('iframe');
-    f.id = 'zero-yt-null-bridge';
+    f.id = 'kaito-yt-null-bridge';
     f.setAttribute('sandbox', 'allow-scripts');
     f.setAttribute('aria-hidden', 'true');
     f.tabIndex = -1;
@@ -693,15 +699,38 @@ async function probeHlsManifest(
       return fallbackUri;
     };
 
-    const res1 = await bridgeFetch(manifestUrl, { method: 'GET', timeoutMs: 4500 });
-    const manifestText = res1?.text || '';
+    const cachedRes1 = await getTempCachedStream(manifestUrl, 'text');
+    let manifestText = cachedRes1?.text || '';
+    if (!manifestText) {
+      const res1 = await bridgeFetch(manifestUrl, { method: 'GET', timeoutMs: 4500 });
+      manifestText = res1?.text || '';
+      if (manifestText) {
+        void putTempCachedStream(manifestUrl, 'text', {
+          text: manifestText,
+          contentType: res1.contentType,
+          ttlMs: STREAM_TTL_MANIFEST_MS,
+        });
+      }
+    }
     const audioPlaylistUrl = extractAudioPlaylistUri(manifestText, manifestUrl);
     const targetPlaylistUri = audioPlaylistUrl || extractFirstUri(manifestText, manifestUrl);
     if (!targetPlaylistUri) return { ok: true, audioPlaylistUrl };
 
     if (targetPlaylistUri.includes('.m3u8')) {
-      const res2 = await bridgeFetch(targetPlaylistUri, { method: 'GET', timeoutMs: 4500 });
-      const segUri = extractFirstUri(res2?.text || '', targetPlaylistUri);
+      const cachedRes2 = await getTempCachedStream(targetPlaylistUri, 'text');
+      let playlist2Text = cachedRes2?.text || '';
+      if (!playlist2Text) {
+        const res2 = await bridgeFetch(targetPlaylistUri, { method: 'GET', timeoutMs: 4500 });
+        playlist2Text = res2?.text || '';
+        if (playlist2Text) {
+          void putTempCachedStream(targetPlaylistUri, 'text', {
+            text: playlist2Text,
+            contentType: res2.contentType,
+            ttlMs: STREAM_TTL_MANIFEST_MS,
+          });
+        }
+      }
+      const segUri = extractFirstUri(playlist2Text, targetPlaylistUri);
       if (!segUri) return { ok: true, audioPlaylistUrl };
       const segOk = await probeRangeUrl(segUri);
       return { ok: segOk, audioPlaylistUrl: segOk ? audioPlaylistUrl : '' };
@@ -1348,14 +1377,27 @@ export async function fetchStreamBlobViaBridge(
         : offset + chunkSize - 1;
     const chunkUrl = appendRangeQuery(rawUrl, offset, end);
 
-    const res = await bridgeFetch(chunkUrl, {
-      method: 'GET',
-      asArrayBuffer: true,
-      timeoutMs: 25000,
-      signal: opts.signal,
-    });
-
-    const ab = res.buffer;
+    const cachedChunk = await getTempCachedStream(chunkUrl, 'binary');
+    let ab: ArrayBuffer | undefined;
+    if (cachedChunk?.buffer && cachedChunk.buffer.byteLength > 0) {
+      ab = cachedChunk.buffer.slice(0);
+    } else {
+      const res = await bridgeFetch(chunkUrl, {
+        method: 'GET',
+        asArrayBuffer: true,
+        timeoutMs: 25000,
+        signal: opts.signal,
+      });
+      ab = res.buffer;
+      if (ab && ab.byteLength > 0) {
+        void putTempCachedStream(chunkUrl, 'binary', {
+          buffer: ab,
+          contentType: mimeType,
+          contentLength: ab.byteLength,
+          ttlMs: STREAM_TTL_SEGMENT_MS,
+        });
+      }
+    }
     if (!ab || ab.byteLength === 0) break;
 
     const prevOffset = offset;
@@ -1386,4 +1428,214 @@ export async function fetchStreamBlobViaBridge(
   }
 
   return new Blob(parts, { type: mimeType });
+}
+
+export async function fetchHlsBlobViaBridge(
+  manifestUrl: string,
+  opts: {
+    preferAudioOnly?: boolean;
+    maxHeight?: number;
+    signal?: AbortSignal;
+    onProgress?: (receivedBytes: number, totalBytes: number) => void;
+  } = {},
+  depth = 0
+): Promise<{ blob: Blob; ext: string; mimeType: string }> {
+  if (!manifestUrl) {
+    throw new Error('HLSマニフェストURLが空です');
+  }
+
+  const cachedManifest = await getTempCachedStream(manifestUrl, 'text');
+  let text = cachedManifest?.text || '';
+  if (!text) {
+    const res = await bridgeFetch(manifestUrl, {
+      method: 'GET',
+      timeoutMs: 12000,
+      signal: opts.signal,
+    });
+    text = res?.text || '';
+    if (text) {
+      void putTempCachedStream(manifestUrl, 'text', {
+        text,
+        contentType: res.contentType,
+        ttlMs: STREAM_TTL_MANIFEST_MS,
+      });
+    }
+  }
+
+  if (!text.includes('#EXTM3U')) {
+    throw new Error('有効なHLSプレイリストではありません');
+  }
+  if (text.includes('#EXT-X-KEY') && !text.includes('METHOD=NONE')) {
+    throw new Error('暗号化されたHLSストリームには対応していません');
+  }
+
+  // Handle HLS Master Playlist (#EXT-X-STREAM-INF / #EXT-X-MEDIA:TYPE=AUDIO)
+  if (text.includes('#EXT-X-STREAM-INF') && depth < 2) {
+    const rawLines = text.split(/\r?\n/).map((l) => l.trim());
+    if (opts.preferAudioOnly) {
+      let defaultAudioUri = '';
+      let fallbackAudioUri = '';
+      for (const line of rawLines) {
+        if (!line.startsWith('#EXT-X-MEDIA:') || !/TYPE=AUDIO/i.test(line)) continue;
+        const m = line.match(/URI="([^"]+)"/i);
+        if (!m?.[1]) continue;
+        const resolvedUri = new URL(m[1], manifestUrl).toString();
+        if (/DEFAULT=YES/i.test(line)) {
+          defaultAudioUri = resolvedUri;
+          break;
+        }
+        if (!fallbackAudioUri) fallbackAudioUri = resolvedUri;
+      }
+      const chosenAudioUri = defaultAudioUri || fallbackAudioUri;
+      if (chosenAudioUri) {
+        try {
+          return await fetchHlsBlobViaBridge(chosenAudioUri, opts, depth + 1);
+        } catch {}
+      }
+    }
+
+    const variants: Array<{ url: string; bandwidth: number; height: number }> = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      if (!rawLines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+      const bwMatch = rawLines[i].match(/BANDWIDTH=(\d+)/i);
+      const resMatch = rawLines[i].match(/RESOLUTION=\d+x(\d+)/i);
+      const bw = bwMatch ? Number(bwMatch[1]) : 0;
+      const height = resMatch ? Number(resMatch[1]) : 0;
+      const nextUri = rawLines.slice(i + 1).find((l) => l && !l.startsWith('#'));
+      if (nextUri) {
+        variants.push({
+          url: new URL(nextUri, manifestUrl).toString(),
+          bandwidth: bw,
+          height,
+        });
+      }
+    }
+
+    if (variants.length > 0) {
+      let chosen = variants[0];
+      if (opts.preferAudioOnly) {
+        variants.sort((a, b) => a.bandwidth - b.bandwidth);
+        chosen = variants[0];
+      } else {
+        const capHeight = opts.maxHeight && opts.maxHeight > 0 ? opts.maxHeight : 1080;
+        const fitting = variants.filter((v) => !v.height || v.height <= capHeight);
+        const pool = fitting.length > 0 ? fitting : variants;
+        pool.sort((a, b) => {
+          if (b.height !== a.height) return (b.height || 0) - (a.height || 0);
+          return b.bandwidth - a.bandwidth;
+        });
+        chosen = fitting.length > 0 ? pool[0] : pool[pool.length - 1];
+      }
+      return fetchHlsBlobViaBridge(chosen.url, opts, depth + 1);
+    }
+  }
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  if (lines.length === 0) {
+    throw new Error('HLSプレイリストが空です');
+  }
+
+  const initMatch = text.match(/#EXT-X-MAP:URI="([^"]+)"/i);
+  const hasFmp4Init = Boolean(initMatch?.[1]);
+  const segmentUrls: string[] = [];
+  if (initMatch?.[1]) {
+    segmentUrls.push(new URL(initMatch[1], manifestUrl).toString());
+  }
+  for (const line of lines.slice(0, 1500)) {
+    segmentUrls.push(new URL(line, manifestUrl).toString());
+  }
+
+  const buffers: ArrayBuffer[] = new Array(segmentUrls.length);
+  let receivedBytes = 0;
+  let completedCount = 0;
+  let firstContentType = '';
+  const concurrency = 3;
+  let cursor = 0;
+
+  const worker = async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= segmentUrls.length) return;
+      if (opts.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const segUrl = segmentUrls[idx];
+      const cachedSeg = await getTempCachedStream(segUrl, 'binary');
+      let ab: ArrayBuffer | undefined;
+      let segCt = '';
+      if (cachedSeg?.buffer && cachedSeg.buffer.byteLength > 0) {
+        ab = cachedSeg.buffer.slice(0);
+        segCt = cachedSeg.contentType || '';
+      } else {
+        const res = await bridgeFetch(segUrl, {
+          method: 'GET',
+          asArrayBuffer: true,
+          timeoutMs: 25000,
+          signal: opts.signal,
+        });
+        ab = res.buffer;
+        segCt = res.contentType || '';
+        if (ab && ab.byteLength > 0) {
+          void putTempCachedStream(segUrl, 'binary', {
+            buffer: ab,
+            contentType: segCt || 'application/octet-stream',
+            contentLength: ab.byteLength,
+            ttlMs: STREAM_TTL_SEGMENT_MS,
+          });
+        }
+      }
+      if (!ab || ab.byteLength === 0) {
+        throw new Error(`HLSセグメント ${idx + 1} が空でした`);
+      }
+      buffers[idx] = ab;
+      if (idx === 0 && segCt) {
+        firstContentType = segCt.toLowerCase();
+      }
+      receivedBytes += ab.byteLength;
+      completedCount++;
+      const estimatedTotal = Math.round((receivedBytes / completedCount) * segmentUrls.length);
+      opts.onProgress?.(receivedBytes, estimatedTotal);
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, segmentUrls.length) }, () => worker())
+  );
+
+  if (receivedBytes < 1024) {
+    throw new Error('HLSストリームのデータが小さすぎます');
+  }
+
+  const firstUrlLower = (segmentUrls[0] || '').toLowerCase();
+  const isFmp4 =
+    hasFmp4Init ||
+    firstContentType.includes('mp4') ||
+    firstUrlLower.includes('.m4s') ||
+    firstUrlLower.includes('.mp4') ||
+    firstUrlLower.includes('.m4a');
+  const isAac = !isFmp4 && (firstContentType.includes('aac') || firstUrlLower.includes('.aac'));
+
+  const ext = isFmp4
+    ? opts.preferAudioOnly
+      ? 'm4a'
+      : 'mp4'
+    : isAac
+    ? 'aac'
+    : 'ts';
+  const mimeType = isFmp4
+    ? opts.preferAudioOnly
+      ? 'audio/mp4'
+      : 'video/mp4'
+    : isAac
+    ? 'audio/aac'
+    : 'video/mp2t';
+
+  return {
+    blob: new Blob(buffers, { type: mimeType }),
+    ext,
+    mimeType,
+  };
 }

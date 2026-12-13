@@ -837,7 +837,7 @@ export async function generateCommentBasedMoodRecommendations(
         artist: cleaned.artist,
         duration: v.duration || '4:00',
         durationSeconds: v.durationSeconds || 240,
-        thumbnail: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+        thumbnail: `https://i.ytimg.com/vi/${v.id}/maxresdefault.jpg`,
       });
     }
   }

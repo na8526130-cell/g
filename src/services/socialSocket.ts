@@ -248,10 +248,6 @@ class SocialSocketService {
     this.send('party:sync', payload);
   }
 
-  public sendPartyChat(roomId: string, text: string, username?: string) {
-    this.send('party:chat', { roomId, text, username });
-  }
-
   public addPartyQueueTrack(roomId: string, track: any, username?: string) {
     this.send('party:queue_add', { roomId, track, username });
   }

@@ -1,5 +1,5 @@
 /**
- * Zero Music GAS - Music Pro, Discovery, Lyrics Translate, AI Playlist, Podcasts & Safe URL Helpers
+ * Kaito Music GAS - Music Pro, Discovery, Lyrics Translate, AI Playlist, Podcasts & Safe URL Helpers
  */
 
 var GAS_BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -537,7 +537,7 @@ function searchItunesPodcastsGas(term, limit) {
 
 function searchYouTubeVideoPodcastsGas(q, limit) {
   return searchYouTubeMusicWithRegion(q + ' ポッドキャスト ラジオ', 'video', 'JP').slice(0, limit || 10).map(function(v) {
-    return { id: v.id, showId: 'ytpod_' + (v.artist || 'pod').toLowerCase().replace(/\s+/g, '_'), showTitle: v.artist || 'YouTube Podcast', title: v.title, artist: v.artist || 'YouTube Podcast', description: '', publishDate: '', duration: v.duration || '30:00', durationSeconds: v.durationSeconds || 1800, thumbnail: 'https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg', videoId: v.id, isVideo: true };
+    return { id: v.id, showId: 'ytpod_' + (v.artist || 'pod').toLowerCase().replace(/\s+/g, '_'), showTitle: v.artist || 'YouTube Podcast', title: v.title, artist: v.artist || 'YouTube Podcast', description: '', publishDate: '', duration: v.duration || '30:00', durationSeconds: v.durationSeconds || 1800, thumbnail: 'https://i.ytimg.com/vi/' + v.id + '/maxresdefault.jpg', videoId: v.id, isVideo: true };
   });
 }
 

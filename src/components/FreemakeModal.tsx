@@ -370,6 +370,9 @@ export const FreemakeModal: React.FC = () => {
 
     try {
       const usingCustomUrl = Boolean(cleanUrl);
+      const effectiveVideoId = usingCustomUrl
+        ? undefined
+        : validTargetVideoId || probeInfo?.videoId || undefined;
       const resolvedInputThumb = usingCustomUrl
         ? probeInfo?.thumbnailUrl || undefined
         : targetTrack?.thumbnail || probeInfo?.thumbnailUrl || undefined;
@@ -378,20 +381,22 @@ export const FreemakeModal: React.FC = () => {
         : targetTrack?.album || probeInfo?.album || undefined;
       const resolvedTitle = usingCustomUrl
         ? probeInfo?.fullTrackTitle || ''
-        : targetTrack?.title || 'YouTube Audio';
+        : targetTrack?.title || probeInfo?.fullTrackTitle || 'YouTube Audio';
       const resolvedArtist = usingCustomUrl
         ? probeInfo?.resolvedArtist || ''
-        : targetTrack?.artist || '';
+        : targetTrack?.artist || probeInfo?.resolvedArtist || '';
 
       const res = await downloadWithFreemake({
-        videoId: usingCustomUrl ? undefined : validTargetVideoId,
+        videoId: effectiveVideoId,
         url: cleanUrl || undefined,
         title: resolvedTitle,
         artist: resolvedArtist,
         album: resolvedInputAlbum,
         thumbnail: resolvedInputThumb,
         duration: usingCustomUrl ? undefined : targetTrack?.duration,
-        durationSeconds: usingCustomUrl ? undefined : targetTrack?.durationSeconds,
+        durationSeconds: usingCustomUrl
+          ? probeInfo?.fullTrackDurationSec || undefined
+          : targetTrack?.durationSeconds || probeInfo?.fullTrackDurationSec || undefined,
         format: selectedFormat,
         quality: selectedQuality,
         saveTarget: effectiveTarget,
@@ -431,7 +436,7 @@ export const FreemakeModal: React.FC = () => {
           thumbnail: res.artworkUrl || resolvedInputThumb,
           sourceLabel: res.sourceLabel || 'Freemake → 共有オフライン',
           target: 'shared',
-          videoId: usingCustomUrl ? undefined : validTargetVideoId,
+          videoId: effectiveVideoId,
           offlineTrackId: res.savedOfflineTrack?.id,
           sharedTrackId: uploadedShared.id,
           duration: targetTrack?.duration,

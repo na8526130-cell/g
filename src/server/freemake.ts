@@ -242,7 +242,7 @@ function sanitizeFilenameBase(name: string): string {
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
     .replace(/\s+/g, ' ')
     .trim();
-  return (cleaned || 'zero-music-track').slice(0, 120);
+  return (cleaned || 'kaito-music-track').slice(0, 120);
 }
 
 function extractYouTubeVideoId(input: string): string | null {
@@ -320,7 +320,7 @@ async function resolveYouTubePlaylist(
       const thumb =
         raw?.thumbnails?.[0]?.url ||
         raw?.thumbnail?.contents?.[0]?.url ||
-        `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+        `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
       out.push({
         videoId: id,
         title: itemTitle,
@@ -1185,6 +1185,7 @@ async function resolveBilibiliStreamForCandidate(
   maxVideoHeight = 0
 ): Promise<{
   url: string;
+  backupUrls?: string[];
   headers: Record<string, string>;
   durationSec: number;
   title: string;
@@ -1218,7 +1219,7 @@ async function resolveBilibiliStreamForCandidate(
       Referer: 'https://www.bilibili.com/',
     };
 
-    const tryDurlQuality = async (qn: number): Promise<{ url: string; size: number } | null> => {
+    const tryDurlQuality = async (qn: number): Promise<{ url: string; backupUrls: string[]; size: number } | null> => {
       try {
         const playRes = await fetch(
           `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(
@@ -1231,17 +1232,23 @@ async function resolveBilibiliStreamForCandidate(
         const durl = playJson?.data?.durl?.[0];
         const declaredSize = Number(durl?.size) || 0;
         const urls = prioritizeAkamaiUrls([durl?.url, ...(durl?.backup_url || [])]);
+        const working: string[] = [];
+        let bestSize = declaredSize;
         for (const u of urls) {
           const probe = await probeRemoteStream(u, streamHeaders);
           if (probe.ok) {
-            return { url: u, size: probe.totalSize || declaredSize };
+            if (working.length === 0 && probe.totalSize > 0) bestSize = probe.totalSize;
+            working.push(u);
           }
+        }
+        if (working.length > 0) {
+          return { url: working[0], backupUrls: working.slice(1), size: bestSize };
         }
       } catch {}
       return null;
     };
 
-    const tryDashAudio = async (): Promise<string | null> => {
+    const tryDashAudio = async (): Promise<{ url: string; backupUrls: string[] } | null> => {
       try {
         const dashRes = await fetch(
           `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(
@@ -1259,6 +1266,7 @@ async function resolveBilibiliStreamForCandidate(
             ? (a.bandwidth || 0) - (b.bandwidth || 0)
             : (b.bandwidth || 0) - (a.bandwidth || 0)
         );
+        const working: string[] = [];
         for (const stream of audioStreams.slice(0, 3)) {
           const urls = prioritizeAkamaiUrls([
             stream.baseUrl,
@@ -1270,9 +1278,13 @@ async function resolveBilibiliStreamForCandidate(
             const probe = await probeRemoteStream(u, streamHeaders);
             if (probe.ok) {
               if (IS_VERCEL && probe.totalSize > 4_300_000) continue;
-              return u;
+              working.push(u);
             }
           }
+          if (working.length >= 2) break;
+        }
+        if (working.length > 0) {
+          return { url: working[0], backupUrls: working.slice(1) };
         }
       } catch {}
       return null;
@@ -1293,6 +1305,7 @@ async function resolveBilibiliStreamForCandidate(
         if (picked && (!IS_VERCEL || picked.size === 0 || picked.size <= 36 * 1024 * 1024)) {
           return {
             url: picked.url,
+            backupUrls: picked.backupUrls,
             headers: streamHeaders,
             durationSec: realDuration,
             title: candidate.title,
@@ -1301,10 +1314,11 @@ async function resolveBilibiliStreamForCandidate(
         }
       }
 
-      const dashAudioUrl = await tryDashAudio();
-      if (dashAudioUrl) {
+      const dashAudio = await tryDashAudio();
+      if (dashAudio) {
         return {
-          url: dashAudioUrl,
+          url: dashAudio.url,
+          backupUrls: dashAudio.backupUrls,
           headers: streamHeaders,
           durationSec: realDuration,
           title: candidate.title,
@@ -1312,10 +1326,17 @@ async function resolveBilibiliStreamForCandidate(
         };
       }
     } else {
-      const dashAudioUrl = await tryDashAudio();
-      if (dashAudioUrl) {
+      const dashAudio = await tryDashAudio();
+      const qn32 = await tryDurlQuality(32);
+      if (dashAudio) {
         return {
-          url: dashAudioUrl,
+          url: dashAudio.url,
+          backupUrls: [
+            ...dashAudio.backupUrls,
+            ...(qn32 && (!IS_VERCEL || qn32.size === 0 || qn32.size <= 4_300_000)
+              ? [qn32.url, ...qn32.backupUrls]
+              : []),
+          ],
           headers: streamHeaders,
           durationSec: realDuration,
           title: candidate.title,
@@ -1323,10 +1344,10 @@ async function resolveBilibiliStreamForCandidate(
         };
       }
 
-      const qn32 = await tryDurlQuality(32);
       if (qn32 && (!IS_VERCEL || qn32.size === 0 || qn32.size <= 4_300_000)) {
         return {
           url: qn32.url,
+          backupUrls: qn32.backupUrls,
           headers: streamHeaders,
           durationSec: realDuration,
           title: candidate.title,
@@ -2796,6 +2817,8 @@ export interface FreemakeJobProgress {
   sourceLabel?: string;
   filename?: string;
   error?: string;
+  previewAvailable?: boolean;
+  requiresCookieOrCobalt?: boolean;
 }
 
 interface FreemakeJobRecord {
@@ -3320,7 +3343,7 @@ async function runFfmpegConvert(options: {
     if (title) args.push('-metadata', `title=${title}`);
     if (artist) args.push('-metadata', `artist=${artist}`);
     if (album) args.push('-metadata', `album=${album}`);
-    args.push('-metadata', 'comment=Converted by Zero Music x Freemake Engine');
+    args.push('-metadata', 'comment=Converted by Kaito Music x Freemake Engine');
     args.push(outputPath);
     return args;
   };
@@ -3369,6 +3392,98 @@ async function runFfmpegConvert(options: {
   await spawnFfmpegWithProgress(buildArgs('formatDefault', false), expectedDurationSec, onProgress);
 }
 
+async function downloadUrlViaRangeChunks(
+  url: string,
+  destPath: string,
+  headers?: Record<string, string>,
+  onProgress?: (receivedBytes: number, totalBytes: number) => void
+): Promise<{ contentType: string; bytes: number }> {
+  const chunkSize = 1024 * 1024; // 1MB chunks (Bilibili/Akamai CDNs often allow 206 Range while blocking full GET)
+  const baseHeaders: Record<string, string> = {
+    'User-Agent': headers?.['User-Agent'] || BROWSER_UA,
+    ...(headers || {}),
+  };
+  delete baseHeaders.Range;
+  delete baseHeaders.range;
+
+  const ws = fs.createWriteStream(destPath);
+  let offset = 0;
+  let totalBytes = 0;
+  let contentType = 'application/octet-stream';
+
+  try {
+    while (totalBytes <= 0 || offset < totalBytes) {
+      const end = totalBytes > 0 ? Math.min(totalBytes - 1, offset + chunkSize - 1) : offset + chunkSize - 1;
+      const resp = await fetch(url, {
+        headers: {
+          ...baseHeaders,
+          Range: `bytes=${offset}-${end}`,
+        },
+        signal: AbortSignal.timeout(22000),
+      });
+      if (!resp.ok && resp.status !== 206) {
+        throw new Error(`Ranged stream fetch failed with HTTP ${resp.status}`);
+      }
+      if (offset === 0) {
+        contentType = resp.headers.get('content-type') || contentType;
+      }
+      const cr = resp.headers.get('content-range') || '';
+      const crMatch = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
+      if (crMatch?.[1]) {
+        totalBytes = Number(crMatch[1]) || totalBytes;
+      }
+
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.byteLength === 0) break;
+
+      const prevOffset = offset;
+      const requestedLen = end - prevOffset + 1;
+      offset += buf.byteLength;
+
+      if (!ws.write(buf)) {
+        await new Promise<void>((resolve, reject) => {
+          ws.once('drain', resolve);
+          ws.once('error', reject);
+        });
+      }
+      onProgress?.(offset, totalBytes || offset);
+
+      // Server ignored Range header and sent full body at once
+      if (resp.status === 200 && buf.byteLength > chunkSize) {
+        break;
+      }
+      if (buf.byteLength < requestedLen) {
+        break;
+      }
+      if (totalBytes > 0 && offset >= totalBytes) {
+        break;
+      }
+      if (offset > 350 * 1024 * 1024) {
+        break;
+      }
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      ws.on('finish', resolve);
+      ws.on('error', reject);
+      ws.end();
+    });
+  } catch (err) {
+    try {
+      ws.destroy();
+      await fs.promises.unlink(destPath);
+    } catch {}
+    throw err;
+  }
+
+  if (offset < 1024) {
+    await fs.promises.unlink(destPath).catch(() => {});
+    throw new Error('Fetched ranged media stream was empty or truncated');
+  }
+  onProgress?.(offset, totalBytes || offset);
+  return { contentType, bytes: offset };
+}
+
 async function downloadUrlToFile(
   url: string,
   destPath: string,
@@ -3383,6 +3498,9 @@ async function downloadUrlToFile(
     stallTimeout = setTimeout(() => controller.abort(new Error('Stream stalled')), 22000);
   };
 
+  let shouldTryRangeFallback = false;
+  let lastErr: any = null;
+
   try {
     resetStall();
     const resp = await fetch(url, {
@@ -3393,6 +3511,9 @@ async function downloadUrlToFile(
       signal: controller.signal,
     });
     if (!resp.ok) {
+      if ([403, 405, 416, 429, 503, 567].includes(resp.status)) {
+        shouldTryRangeFallback = true;
+      }
       throw new Error(`Stream fetch failed with HTTP ${resp.status}`);
     }
 
@@ -3432,6 +3553,7 @@ async function downloadUrlToFile(
           ws.end();
         });
       } catch (err) {
+        shouldTryRangeFallback = true;
         try {
           ws.destroy();
           await fs.promises.unlink(destPath);
@@ -3440,6 +3562,7 @@ async function downloadUrlToFile(
       }
 
       if (receivedBytes < 1024) {
+        shouldTryRangeFallback = true;
         await fs.promises.unlink(destPath).catch(() => {});
         throw new Error('Fetched media stream was empty or truncated');
       }
@@ -3450,15 +3573,28 @@ async function downloadUrlToFile(
     const arrayBuf = await resp.arrayBuffer();
     const buf = Buffer.from(arrayBuf);
     if (buf.length < 1024) {
+      shouldTryRangeFallback = true;
       throw new Error('Fetched media stream was empty or truncated');
     }
     if (onProgress) onProgress(buf.length, totalBytes || buf.length);
     await fs.promises.writeFile(destPath, buf);
     return { contentType, bytes: buf.length };
+  } catch (err) {
+    lastErr = err;
   } finally {
     clearTimeout(totalTimeout);
     if (stallTimeout) clearTimeout(stallTimeout);
   }
+
+  if (shouldTryRangeFallback) {
+    try {
+      return await downloadUrlViaRangeChunks(url, destPath, headers, onProgress);
+    } catch (rangeErr) {
+      lastErr = rangeErr;
+    }
+  }
+
+  throw lastErr || new Error('Stream download failed');
 }
 
 async function downloadUnencryptedHlsToFile(
@@ -3519,7 +3655,7 @@ async function downloadUnencryptedHlsToFile(
   if (initMatch?.[1]) {
     segmentUrls.push(new URL(initMatch[1], m3u8Url).toString());
   }
-  for (const line of lines.slice(0, 220)) {
+  for (const line of lines.slice(0, 1500)) {
     segmentUrls.push(new URL(line, m3u8Url).toString());
   }
 
@@ -3673,74 +3809,79 @@ async function executeFreemakeDownloadPipeline(
       kind: typeof sourceKind,
       label: string,
       candDurationSec: number,
-      optionalAudioUrl?: string
+      optionalAudioUrl?: string,
+      fallbackUrls?: string[]
     ): Promise<boolean> => {
-      try {
-        emitJobProgress(job, {
-          stage: 'fetching',
-          percent: 25,
-          stagePercent: 0,
-          sourceKind: kind,
-          sourceLabel: label,
-          message: optionalAudioUrl ? `${label} (映像+音声) を取得中...` : `${label} からストリームを取得中...`,
-        });
-        const dl = await downloadUrlToFile(
-          targetUrl,
-          inputSource,
-          headers,
-          (receivedBytes, totalBytes) => {
-            const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.4;
-            emitJobProgress(job, {
-              stage: 'fetching',
-              percent: 25 + ratio * (optionalAudioUrl ? 24 : 33),
-              stagePercent: Math.round(ratio * 100),
-              receivedBytes,
-              totalBytes,
-              sourceKind: kind,
-              sourceLabel: label,
-              message: 'メディアデータをダウンロード中...',
-            });
-          }
-        );
+      const candidateUrls = [targetUrl, ...(fallbackUrls || [])].filter(Boolean);
+      for (let idx = 0; idx < candidateUrls.length; idx++) {
+        const urlAttempt = candidateUrls[idx];
+        try {
+          emitJobProgress(job, {
+            stage: 'fetching',
+            percent: 25,
+            stagePercent: 0,
+            sourceKind: kind,
+            sourceLabel: label,
+            message: optionalAudioUrl ? `${label} (映像+音声) を取得中...` : `${label} からストリームを取得中...`,
+          });
+          const dl = await downloadUrlToFile(
+            urlAttempt,
+            inputSource,
+            headers,
+            (receivedBytes, totalBytes) => {
+              const ratio = totalBytes > 0 ? Math.min(1, receivedBytes / totalBytes) : 0.4;
+              emitJobProgress(job, {
+                stage: 'fetching',
+                percent: 25 + ratio * (optionalAudioUrl ? 24 : 33),
+                stagePercent: Math.round(ratio * 100),
+                receivedBytes,
+                totalBytes,
+                sourceKind: kind,
+                sourceLabel: label,
+                message: 'メディアデータをダウンロード中...',
+              });
+            }
+          );
 
-        if (optionalAudioUrl) {
-          const audioDest = path.join(tmpDir, 'input.audio.media');
-          try {
-            await downloadUrlToFile(optionalAudioUrl, audioDest, headers);
-            secondaryAudioSource = audioDest;
-          } catch {
+          if (optionalAudioUrl && idx === 0) {
+            const audioDest = path.join(tmpDir, 'input.audio.media');
+            try {
+              await downloadUrlToFile(optionalAudioUrl, audioDest, headers);
+              secondaryAudioSource = audioDest;
+            } catch {
+              await fs.promises.unlink(inputSource).catch(() => {});
+              await fs.promises.unlink(audioDest).catch(() => {});
+              secondaryAudioSource = undefined;
+              continue;
+            }
+          }
+
+          // Verify full-length duration if ffprobe is present and expected track > 60s
+          const probed = await probeMediaFile(inputSource);
+          if (probed.durationSec > 0 && probed.durationSec < 45 && meta.expectedDurationSec > 60) {
             await fs.promises.unlink(inputSource).catch(() => {});
-            await fs.promises.unlink(audioDest).catch(() => {});
+            if (secondaryAudioSource) await fs.promises.unlink(secondaryAudioSource).catch(() => {});
             secondaryAudioSource = undefined;
-            return false;
+            continue;
           }
-        }
 
-        // Verify full-length duration if ffprobe is present and expected track > 60s
-        const probed = await probeMediaFile(inputSource);
-        if (probed.durationSec > 0 && probed.durationSec < 45 && meta.expectedDurationSec > 60) {
+          downloadedContentType = dl.contentType;
+          sourceKind = kind;
+          sourceLabel = label;
+          if (probed.durationSec > 0) {
+            resolvedDurationSec = probed.durationSec;
+          } else if (candDurationSec > 0) {
+            resolvedDurationSec = candDurationSec;
+          }
+          isAudioOnlyInput = !probed.hasVideo && !dl.contentType.includes('video') && !optionalAudioUrl;
+          return true;
+        } catch {
           await fs.promises.unlink(inputSource).catch(() => {});
           if (secondaryAudioSource) await fs.promises.unlink(secondaryAudioSource).catch(() => {});
           secondaryAudioSource = undefined;
-          return false;
         }
-
-        downloadedContentType = dl.contentType;
-        sourceKind = kind;
-        sourceLabel = label;
-        if (probed.durationSec > 0) {
-          resolvedDurationSec = probed.durationSec;
-        } else if (candDurationSec > 0) {
-          resolvedDurationSec = candDurationSec;
-        }
-        isAudioOnlyInput = !probed.hasVideo && !dl.contentType.includes('video') && !optionalAudioUrl && !format.isVideo;
-        return true;
-      } catch {
-        await fs.promises.unlink(inputSource).catch(() => {});
-        if (secondaryAudioSource) await fs.promises.unlink(secondaryAudioSource).catch(() => {});
-        secondaryAudioSource = undefined;
-        return false;
       }
+      return false;
     };
 
     const tryHlsStream = async (
@@ -3790,21 +3931,33 @@ async function executeFreemakeDownloadPipeline(
         }
       }
 
-      inputSource = m3u8Url;
-      inputHeaders = headers || { 'User-Agent': BROWSER_UA };
-      sourceKind = kind;
-      resolvedDurationSec = candDurationSec || resolvedDurationSec;
-      sourceLabel = label;
-      isAudioOnlyInput = !hasVideoStream && !format.isVideo;
-      emitJobProgress(job, {
-        stage: 'fetching',
-        percent: 55,
-        stagePercent: 100,
-        sourceKind: kind,
-        sourceLabel: label,
-        message: `${label} ストリーム接続完了 — 変換準備中...`,
-      });
-      return true;
+      // Verify HLS playlist is actually reachable before committing to it
+      try {
+        const hdrs = headers || { 'User-Agent': BROWSER_UA };
+        const chk = await fetch(m3u8Url, { headers: hdrs, signal: AbortSignal.timeout(6000) });
+        if (!chk.ok) return false;
+        const manifestTxt = await chk.text();
+        if (!manifestTxt.includes('#EXTM3U')) return false;
+        const probedHls = await probeMediaFile(m3u8Url, hdrs).catch(() => null);
+        if (probedHls && !probedHls.hasAudio && !probedHls.hasVideo) return false;
+        inputSource = m3u8Url;
+        inputHeaders = hdrs;
+        sourceKind = kind;
+        resolvedDurationSec = probedHls?.durationSec || candDurationSec || resolvedDurationSec;
+        sourceLabel = label;
+        isAudioOnlyInput = probedHls ? !probedHls.hasVideo : !hasVideoStream;
+        emitJobProgress(job, {
+          stage: 'fetching',
+          percent: 55,
+          stagePercent: 100,
+          sourceKind: kind,
+          sourceLabel: label,
+          message: `${label} ストリーム接続完了 — 変換準備中...`,
+        });
+        return true;
+      } catch {
+        return false;
+      }
     };
 
     // Strategy A0: Direct external URL stream (Bilibili / Niconico / Dailymotion / SoundCloud / Vimeo / Cobalt)
@@ -3922,7 +4075,9 @@ async function executeFreemakeDownloadPipeline(
               stream.headers,
               'bilibili-full',
               label,
-              stream.durationSec || resolvedDurationSec
+              stream.durationSec || resolvedDurationSec,
+              undefined,
+              stream.backupUrls
             );
           },
         });
@@ -4172,6 +4327,8 @@ async function executeFreemakeDownloadPipeline(
         if (probedHls.durationSec > 0 && sourceKind !== 'official-preview-30s') {
           resolvedDurationSec = probedHls.durationSec;
         }
+      } else if (probedHls && !probedHls.hasVideo) {
+        isAudioOnlyInput = true;
       }
     } else if (!format.isVideo) {
       isAudioOnlyInput = true;
@@ -4379,8 +4536,8 @@ export function registerFreemakeRoutes(
         ? bestCoverRes.value.sourceUrl
         : undefined;
 
-    const topBili = biliRes.status === 'fulfilled' ? biliRes.value[0] : undefined;
-    const topSc = scRes.status === 'fulfilled' ? scRes.value[0] : undefined;
+    const rawBiliList = biliRes.status === 'fulfilled' ? biliRes.value : [];
+    const rawScList = scRes.status === 'fulfilled' ? scRes.value : [];
     const extList = multiRes.status === 'fulfilled' ? multiRes.value : [];
 
     const matchedBySite = new Map<
@@ -4398,35 +4555,86 @@ export function registerFreemakeRoutes(
       });
     }
 
-    if (topBili && !matchedBySite.has('bilibili-full')) {
-      matchedBySite.set('bilibili-full', {
-        siteId: 'bilibili-full',
-        siteName: 'Bilibili',
-        title: topBili.title,
-        durationSec: topBili.durationSec,
-        score: topBili.score,
-      });
+    // Verify top candidates per site in parallel so dead/blocked URLs (401/410/429) aren't falsely shown as usable hits
+    const verifyPromises: Promise<void>[] = [];
+    if (rawBiliList.length > 0 && !matchedBySite.has('bilibili-full')) {
+      verifyPromises.push(
+        (async () => {
+          for (const cand of rawBiliList.slice(0, 2)) {
+            const ok = await Promise.race([
+              resolveBilibiliStreamForCandidate(cand, false, 0).then((s) => Boolean(s)),
+              new Promise<boolean>((r) => setTimeout(() => r(false), 3800)),
+            ]).catch(() => false);
+            if (ok) {
+              matchedBySite.set('bilibili-full', {
+                siteId: 'bilibili-full',
+                siteName: 'Bilibili',
+                title: cand.title,
+                durationSec: cand.durationSec,
+                score: cand.score,
+              });
+              break;
+            }
+          }
+        })()
+      );
     }
-    if (topSc && !matchedBySite.has('soundcloud-full')) {
-      matchedBySite.set('soundcloud-full', {
-        siteId: 'soundcloud-full',
-        siteName: 'SoundCloud',
-        title: topSc.title,
-        durationSec: topSc.durationSec,
-        score: topSc.score,
-      });
+
+    if (rawScList.length > 0 && !matchedBySite.has('soundcloud-full')) {
+      verifyPromises.push(
+        (async () => {
+          for (const cand of rawScList.slice(0, 2)) {
+            const ok = await Promise.race([
+              resolveSoundCloudStreamForCandidate(cand, false).then((s) => Boolean(s)),
+              new Promise<boolean>((r) => setTimeout(() => r(false), 3800)),
+            ]).catch(() => false);
+            if (ok) {
+              matchedBySite.set('soundcloud-full', {
+                siteId: 'soundcloud-full',
+                siteName: 'SoundCloud',
+                title: cand.title,
+                durationSec: cand.durationSec,
+                score: cand.score,
+              });
+              break;
+            }
+          }
+        })()
+      );
     }
+
+    const extBySite = new Map<string, typeof extList>();
     for (const c of extList) {
-      const existing = matchedBySite.get(c.siteId);
-      if (!existing || c.score > existing.score) {
-        matchedBySite.set(c.siteId, {
-          siteId: c.siteId,
-          siteName: c.siteName,
-          title: c.title,
-          durationSec: c.durationSec,
-          score: c.score,
-        });
-      }
+      const arr = extBySite.get(c.siteId) || [];
+      arr.push(c);
+      extBySite.set(c.siteId, arr);
+    }
+    for (const [siteId, siteCands] of extBySite.entries()) {
+      if (matchedBySite.has(siteId)) continue;
+      verifyPromises.push(
+        (async () => {
+          for (const cand of siteCands.slice(0, 2)) {
+            const ok = await Promise.race([
+              cand.resolveStream().then((s) => Boolean(s?.url)),
+              new Promise<boolean>((r) => setTimeout(() => r(false), 3800)),
+            ]).catch(() => false);
+            if (ok) {
+              matchedBySite.set(siteId, {
+                siteId: cand.siteId,
+                siteName: cand.siteName,
+                title: cand.title,
+                durationSec: cand.durationSec,
+                score: cand.score,
+              });
+              break;
+            }
+          }
+        })()
+      );
+    }
+
+    if (verifyPromises.length > 0) {
+      await Promise.allSettled(verifyPromises);
     }
 
     const matchedSites = [...matchedBySite.values()].sort((a, b) => b.score - a.score);
@@ -4532,6 +4740,8 @@ export function registerFreemakeRoutes(
           percent: 0,
           message: err?.message || 'ダウンロードに失敗しました',
           error: err?.message || 'Freemakeダウンロード中にエラーが発生しました',
+          previewAvailable: Boolean(err?.previewAvailable),
+          requiresCookieOrCobalt: Boolean(err?.requiresCookieOrCobalt),
         });
         scheduleJobCleanup(job.progress.jobId, 60 * 1000);
       });
@@ -4747,6 +4957,8 @@ export function registerFreemakeRoutes(
         const rawFormat = String(req.query.format || 'mp3_320') as FreemakeFormatId;
         const title = String(req.query.title || path.parse(rawName).name || 'Converted Track');
         const artist = String(req.query.artist || '');
+        const album = String(req.query.album || '');
+        const thumbUrl = String(req.query.thumbnail || '').trim();
         const allowRangeResult = req.query.allowRangeResult === '1';
 
         const format = FREEMAKE_FORMATS[rawFormat] || FREEMAKE_FORMATS.mp3_320;
@@ -4755,7 +4967,25 @@ export function registerFreemakeRoutes(
         const outputPath = path.join(tmpDir, `converted.${format.ext}`);
 
         await fs.promises.writeFile(inputPath, bodyBuf);
-        const probedInput = await probeMediaFile(inputPath);
+        const [probedInput, coverImage] = await Promise.all([
+          probeMediaFile(inputPath),
+          (async () => {
+            if (!thumbUrl || !/^https?:\/\//i.test(thumbUrl)) return null;
+            try {
+              await assertSafePublicHttpUrl(thumbUrl);
+              return await fetchBestCoverImage(expandHighResCoverCandidates(thumbUrl), 4000);
+            } catch {
+              return null;
+            }
+          })(),
+        ]);
+
+        let coverImagePath: string | undefined;
+        if (coverImage) {
+          coverImagePath = path.join(tmpDir, `cover.${coverImage.ext}`);
+          await fs.promises.writeFile(coverImagePath, coverImage.buffer);
+        }
+
         const isAudioOnlyInput =
           probedInput.durationSec > 0 || probedInput.hasVideo
             ? !probedInput.hasVideo
@@ -4775,8 +5005,11 @@ export function registerFreemakeRoutes(
           format,
           title,
           artist,
+          album,
+          coverImagePath,
           isAudioOnlyInput,
           inputVideoCodec: probedInput.videoCodec,
+          inputVideoHeight: probedInput.videoHeight,
           expectedDurationSec: probedInput.durationSec,
           onProgress: ({ processedSec, durationSec, ratio }) => {
             emitJobProgress(job, {

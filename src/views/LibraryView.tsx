@@ -2625,18 +2625,18 @@ export const LibraryView: React.FC = () => {
                       openZeroCodeModal({
                         type: 'playlist',
                         title: currentSelectedPlaylist.name,
-                        subtitle: `${currentSelectedPlaylist.tracks.length}曲 • zero-music プレイリスト`,
+                        subtitle: `${currentSelectedPlaylist.tracks.length}曲 • kaito-music プレイリスト`,
                         imageUrl:
                           currentSelectedPlaylist.coverImage ||
                           currentSelectedPlaylist.tracks[0]?.thumbnail,
                         url: `${window.location.origin}/?collab=${encodeURIComponent(
                           currentSelectedPlaylist.collabCode || currentSelectedPlaylist.id
                         )}`,
-                        codeValue: `zeromusic:playlist:${currentSelectedPlaylist.id}`,
+                        codeValue: `kaitomusic:playlist:${currentSelectedPlaylist.id}`,
                       })
                     }
                     className="p-2 rounded-lg bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 hover:text-white transition-colors cursor-pointer"
-                    title="zero-musicコードを表示"
+                    title="kaito-musicコードを表示"
                   >
                     <QrCode className="w-4 h-4" />
                   </button>

@@ -94,7 +94,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     api
       .sharePlaylist({
         name: targetName,
-        author: currentUser?.username || 'Zero Musicユーザー',
+        author: currentUser?.username || 'Kaito Musicユーザー',
         tracks: targetTracks,
       })
       .then((res) => {
@@ -163,9 +163,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         await navigator.share({
           title:
             shareType === 'track' && currentTrack
-              ? `${currentTrack.title} - ${currentTrack.artist} | Zero Music`
-              : 'プレイリストをシェア | Zero Music',
-          text: 'Zero Musicで高音質・同期歌詞付きで再生しよう！',
+              ? `${currentTrack.title} - ${currentTrack.artist} | Kaito Music`
+              : 'プレイリストをシェア | Kaito Music',
+          text: 'Kaito Musicで高音質・同期歌詞付きで再生しよう！',
           url: shareUrl,
         });
       } catch {
@@ -179,8 +179,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const handleTwitterShare = () => {
     const text =
       shareType === 'track' && currentTrack
-        ? `🎵「${currentTrack.title} - ${currentTrack.artist}」をZero Musicで聴こう！ #ZeroMusic`
-        : `🎶 プレイリストをZero Musicで共有しました！ #ZeroMusic`;
+        ? `🎵「${currentTrack.title} - ${currentTrack.artist}」をKaito Musicで聴こう！ #KaitoMusic`
+        : `🎶 プレイリストをKaito Musicで共有しました！ #KaitoMusic`;
     const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(
       text
     )}&url=${encodeURIComponent(shareUrl)}`;
@@ -190,7 +190,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const handleLineShare = () => {
     const text =
       shareType === 'track' && currentTrack
-        ? `「${currentTrack.title}」をZero Musicで聴いてみて！\n${shareUrl}`
+        ? `「${currentTrack.title}」をKaito Musicで聴いてみて！\n${shareUrl}`
         : `プレイリストを共有します！\n${shareUrl}`;
     const url = `https://line.me/R/msg/text/?${encodeURIComponent(text)}`;
     window.open(url, '_blank');
@@ -198,7 +198,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   const handleDiscordCopy = () => {
     if (!currentTrack) return;
-    const text = `🎧 Listening to **${currentTrack.title}** by **${currentTrack.artist}** on Zero Music\n🔗 ${shareUrl}`;
+    const text = `🎧 Listening to **${currentTrack.title}** by **${currentTrack.artist}** on Kaito Music\n🔗 ${shareUrl}`;
     navigator.clipboard.writeText(text);
     setDiscordCopied(true);
     setTimeout(() => setDiscordCopied(false), 2500);

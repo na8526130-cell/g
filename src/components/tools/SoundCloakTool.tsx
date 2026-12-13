@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react';
 import { usePlayer } from '../../context/PlayerContext';
+import { upgradeThumbnailUrl } from '../../utils/thumbnailUrl';
 
 interface ScTrack {
   id: string;
@@ -357,7 +358,7 @@ export const SoundCloakTool: React.FC = () => {
               className="p-3 rounded-xl bg-[#101014] border border-neutral-800 flex items-center gap-3"
             >
               {u.avatar ? (
-                <img src={u.avatar} alt={u.username} className="w-12 h-12 rounded-full object-cover bg-neutral-900" />
+                <img src={upgradeThumbnailUrl(u.avatar) || u.avatar} alt={u.username} className="w-12 h-12 rounded-full object-cover bg-neutral-900" />
               ) : (
                 <div className="w-12 h-12 rounded-full bg-neutral-800 flex items-center justify-center">
                   <User className="w-5 h-5 text-neutral-400" />
@@ -388,7 +389,7 @@ export const SoundCloakTool: React.FC = () => {
             <div key={pl.id} className="p-3 rounded-xl bg-[#101014] border border-neutral-800 space-y-2.5">
               <div className="flex items-center gap-3">
                 <img
-                  src={pl.artwork || ''}
+                  src={upgradeThumbnailUrl(pl.artwork) || pl.artwork || ''}
                   alt={pl.title}
                   className="w-12 h-12 rounded-lg object-cover bg-neutral-900 shrink-0"
                 />
@@ -456,7 +457,7 @@ export const SoundCloakTool: React.FC = () => {
                 >
                   <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-neutral-900 shrink-0">
                     {track.artwork ? (
-                      <img src={track.artwork} alt={track.title} className="w-full h-full object-cover" />
+                      <img src={upgradeThumbnailUrl(track.artwork) || track.artwork} alt={track.title} className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
                         <Radio className="w-5 h-5 text-neutral-600" />

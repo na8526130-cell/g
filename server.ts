@@ -108,14 +108,31 @@ async function refreshInnertube(): Promise<Innertube> {
 }
 
 // Helpers to extract clean thumbnails
+function upgradeServerThumbnailUrl(rawUrl: string): string {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+  if (/https?:\/\/(?:i\d*|img)\.ytimg\.com\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/(?:hqdefault|mqdefault|default|sddefault)\.(?:jpg|jpeg|webp)/i.test(url)) {
+    return url.replace(/\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/[^/?#]+/i, '/vi/$1/maxresdefault.jpg');
+  }
+  if (/(?:googleusercontent\.com|ggpht\.com)\//i.test(url)) {
+    if (/=w\d+-h\d+[^/?&]*/i.test(url)) {
+      return url.replace(/=w\d+-h\d+[^/?&]*/i, '=w1200-h1200-l90-rj');
+    }
+    if (/=s\d+[^/?&]*/i.test(url)) {
+      return url.replace(/=s\d+([^/?&]*)/i, '=s1200$1');
+    }
+  }
+  return url;
+}
+
 function getBestThumbnail(thumbnails: any): string {
   if (!thumbnails) return '';
-  if (typeof thumbnails === 'string') return thumbnails;
+  if (typeof thumbnails === 'string') return upgradeServerThumbnailUrl(thumbnails);
   if (thumbnails?.contents && Array.isArray(thumbnails.contents)) {
     thumbnails = thumbnails.contents;
   }
   if (!Array.isArray(thumbnails)) {
-    if (thumbnails?.url) return thumbnails.url;
+    if (thumbnails?.url) return upgradeServerThumbnailUrl(thumbnails.url);
     return '';
   }
   const flat = thumbnails.flat(Infinity).filter(Boolean);
@@ -123,14 +140,15 @@ function getBestThumbnail(thumbnails: any): string {
   let best = flat[0];
   let maxW = best?.width || 0;
   for (const t of flat) {
-    if (typeof t === 'string') return t;
+    if (typeof t === 'string') return upgradeServerThumbnailUrl(t);
     const w = t?.width || 0;
     if (w > maxW) {
       maxW = w;
       best = t;
     }
   }
-  return best?.url || (flat[0] && typeof flat[0] === 'object' ? flat[0]?.url : '') || '';
+  const picked = best?.url || (flat[0] && typeof flat[0] === 'object' ? flat[0]?.url : '') || '';
+  return upgradeServerThumbnailUrl(picked);
 }
 
 function getSearchShelfContents(
@@ -1771,7 +1789,7 @@ export async function createApp(options?: {
   const lyricsMemoryCache = new Map<string, { data: any; expiry: number }>();
 
   const LRCLIB_HEADERS = {
-    'User-Agent': 'zero-music/1.0.0 (contact: support@zero-music.app)',
+    'User-Agent': 'kaito-music/1.0.0 (contact: support@kaito-music.app)',
     Accept: 'application/json',
   };
 
@@ -2572,24 +2590,24 @@ export async function createApp(options?: {
             description: '日本の4人組ピアノ・POPバンド。愛称は「ヒゲダン」。',
             subscribers: '340万人',
             thumbnail:
-              'https://yt3.googleusercontent.com/zZy89DQBNNe9nMoOeR-xiJKiINPI1Y1YzePRO2Fwt4pj20Tm_FkBHnQODMAoxapzaT_tiSacaKR3TiVb=w544-h544-s-l90-rj',
+              'https://yt3.googleusercontent.com/zZy89DQBNNe9nMoOeR-xiJKiINPI1Y1YzePRO2Fwt4pj20Tm_FkBHnQODMAoxapzaT_tiSacaKR3TiVb=w1200-h1200-s-l90-rj',
             ...socialLinks,
           },
           topSongs:
             dynamicTopSongs.length > 0
               ? dynamicTopSongs
               : [
-                  { id: 'TQ8WlA2GXbk', title: 'Pretender', artist: 'Official髭男dism', artistId, album: 'Traveler', duration: '5:26', thumbnail: 'https://i.ytimg.com/vi/TQ8WlA2GXbk/hqdefault.jpg' },
-                  { id: 'bt8wNQJaKAk', title: 'I LOVE...', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:43', thumbnail: 'https://i.ytimg.com/vi/bt8wNQJaKAk/hqdefault.jpg' },
-                  { id: 'O1bhZgkC4Gw', title: 'Cry Baby', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:02', thumbnail: 'https://i.ytimg.com/vi/O1bhZgkC4Gw/hqdefault.jpg' },
-                  { id: 'kff_DXor7jc', title: 'Laughter', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '5:53', thumbnail: 'https://i.ytimg.com/vi/kff_DXor7jc/hqdefault.jpg' },
-                  { id: '6lnS-8FVod4', title: 'Universe', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:46', thumbnail: 'https://i.ytimg.com/vi/6lnS-8FVod4/hqdefault.jpg' },
+                  { id: 'TQ8WlA2GXbk', title: 'Pretender', artist: 'Official髭男dism', artistId, album: 'Traveler', duration: '5:26', thumbnail: 'https://i.ytimg.com/vi/TQ8WlA2GXbk/maxresdefault.jpg' },
+                  { id: 'bt8wNQJaKAk', title: 'I LOVE...', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:43', thumbnail: 'https://i.ytimg.com/vi/bt8wNQJaKAk/maxresdefault.jpg' },
+                  { id: 'O1bhZgkC4Gw', title: 'Cry Baby', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:02', thumbnail: 'https://i.ytimg.com/vi/O1bhZgkC4Gw/maxresdefault.jpg' },
+                  { id: 'kff_DXor7jc', title: 'Laughter', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '5:53', thumbnail: 'https://i.ytimg.com/vi/kff_DXor7jc/maxresdefault.jpg' },
+                  { id: '6lnS-8FVod4', title: 'Universe', artist: 'Official髭男dism', artistId, album: 'Editorial', duration: '4:46', thumbnail: 'https://i.ytimg.com/vi/6lnS-8FVod4/maxresdefault.jpg' },
                 ],
           albums: [
             { id: 'MPREb_KVsxzaWluhH', title: 'Rejoice', year: '2024', thumbnail: '/assets/covers/rejoice.jpg' },
             { id: 'MPREb_QCAGO0Lbeum', title: 'Editorial', year: '2021', thumbnail: '/assets/covers/editorial.jpg' },
             { id: 'MPREb_9XoC3Flm4Rv', title: 'Traveler', year: '2019', thumbnail: '/assets/covers/traveler.jpg' },
-            { id: 'MPREb_YzLb9pRbx9F', title: 'エスカパレード', year: '2018', thumbnail: 'https://yt3.googleusercontent.com/u-fn9CV7q-hRd8C1HDtZaXO1_ALKhP6PnpduWucUEtt36BLBd7tGf6LWut7sEXSyOt5sjWXiOn2DZi2J=w544-h544-l90-rj' },
+            { id: 'MPREb_YzLb9pRbx9F', title: 'エスカパレード', year: '2018', thumbnail: 'https://yt3.googleusercontent.com/u-fn9CV7q-hRd8C1HDtZaXO1_ALKhP6PnpduWucUEtt36BLBd7tGf6LWut7sEXSyOt5sjWXiOn2DZi2J=w1200-h1200-l90-rj' },
           ],
           singles: [
             { id: 'MPREb_lvUlrlxInIt', title: 'ラブとピースは君の中', year: '2015', thumbnail: '/assets/covers/love_peace.jpg' },
@@ -3582,7 +3600,7 @@ export async function createApp(options?: {
   const DATA_DIR = process.env.DATA_DIR
     ? path.resolve(process.env.DATA_DIR)
     : isVercel
-    ? '/tmp/zero-music-data'
+    ? '/tmp/kaito-music-data'
     : path.resolve(__dirname, 'data');
   const STORAGE_FILE = path.resolve(DATA_DIR, 'app_storage.json');
 
@@ -3604,7 +3622,6 @@ export async function createApp(options?: {
       floatingLyricsOverlay?: boolean;
       canvasEnabled?: boolean;
       backgroundPlaybackEnabled?: boolean;
-      dmUiVisible?: boolean;
     };
   }
 
@@ -3704,32 +3721,6 @@ export async function createApp(options?: {
     color?: string;
   }
 
-  interface DirectMessage {
-    id: string;
-    conversationId: string;
-    sender: string;
-    recipient: string;
-    content?: string;
-    trackCard?: {
-      videoId: string;
-      title: string;
-      artist: string;
-      thumbnail: string;
-      duration?: string;
-    };
-    playlistCard?: {
-      id: string;
-      name: string;
-      author: string;
-      trackCount: number;
-      thumbnail?: string;
-      tracks: any[];
-    };
-    timestamp: string;
-    read: boolean;
-    reactions: Record<string, string[]>;
-  }
-
   interface ListeningPartyRoom {
     id: string;
     name: string;
@@ -3761,7 +3752,7 @@ export async function createApp(options?: {
     id: string;
     recipient: string;
     sender: string;
-    type: 'dm' | 'comment_like' | 'room_invite' | 'follow' | 'broadcast';
+    type: 'comment_like' | 'room_invite' | 'follow' | 'broadcast';
     title: string;
     body: string;
     data?: any;
@@ -3802,7 +3793,6 @@ export async function createApp(options?: {
     allowNewRegistrations: boolean;
     sharedOfflineUploadEnabled: boolean;
     commentsEnabled: boolean;
-    dmsEnabled: boolean;
   }
 
   interface StoredState {
@@ -3813,7 +3803,6 @@ export async function createApp(options?: {
     sharedPlaylists: Record<string, StoredSharedPlaylist>;
     collabPlaylists?: Record<string, CollabPlaylistRecord>;
     trackComments: Record<string, TrackComment[]>;
-    directMessages: DirectMessage[];
     listeningRooms: Record<string, ListeningPartyRoom>;
     socialNotifications: SocialNotification[];
     moderationReports: ModerationReport[];
@@ -3947,7 +3936,6 @@ export async function createApp(options?: {
       allowNewRegistrations: true,
       sharedOfflineUploadEnabled: true,
       commentsEnabled: true,
-      dmsEnabled: true,
     };
   }
 
@@ -3979,7 +3967,7 @@ export async function createApp(options?: {
           id: 'GBRk_8hP47w',
           title: '怪獣の花唄',
           artist: 'Vaundy',
-          thumbnail: 'https://i.ytimg.com/vi/GBRk_8hP47w/hqdefault.jpg',
+          thumbnail: 'https://i.ytimg.com/vi/GBRk_8hP47w/maxresdefault.jpg',
           duration: '3:45',
           durationSeconds: 225,
         },
@@ -4006,7 +3994,7 @@ export async function createApp(options?: {
           id: 'jfKfPfyJRdk',
           title: 'lofi hip hop radio - beats to relax/study to',
           artist: 'Lofi Girl',
-          thumbnail: 'https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg',
+          thumbnail: 'https://i.ytimg.com/vi/jfKfPfyJRdk/maxresdefault.jpg',
           duration: 'Live',
           durationSeconds: 3600,
         },
@@ -4031,7 +4019,7 @@ export async function createApp(options?: {
           id: 'cm-l2h6GB8Q',
           title: 'メルト',
           artist: 'supercell feat. 初音ミク',
-          thumbnail: 'https://i.ytimg.com/vi/cm-l2h6GB8Q/hqdefault.jpg',
+          thumbnail: 'https://i.ytimg.com/vi/cm-l2h6GB8Q/maxresdefault.jpg',
           duration: '4:15',
           durationSeconds: 255,
         },
@@ -4051,16 +4039,16 @@ export async function createApp(options?: {
         name: '🎧 オールジャンル・フリーセッション',
         description: 'ジャンル問わず好きな曲を自由に流して新しい音楽と出会うオープンスペース',
         category: 'free',
-        hostUsername: 'DJ_Zero',
+        hostUsername: 'DJ_Kaito',
         currentTrack: null,
         isPlaying: false,
         positionSec: 0,
         updatedAt: now,
         participants: [
-          { username: 'DJ_Zero', joinedAt: new Date(now - 600000).toISOString(), isHost: true },
+          { username: 'DJ_Kaito', joinedAt: new Date(now - 600000).toISOString(), isHost: true },
         ],
         chatMessages: [
-          { id: 'm5', username: 'DJ_Zero', text: '誰でもおすすめ曲を流してください！', timestamp: new Date(now - 300000).toISOString(), type: 'system' },
+          { id: 'm5', username: 'DJ_Kaito', text: '誰でもおすすめ曲を流してください！', timestamp: new Date(now - 300000).toISOString(), type: 'system' },
         ],
       },
     };
@@ -4125,7 +4113,6 @@ export async function createApp(options?: {
           sharedPlaylists: parsed.sharedPlaylists && typeof parsed.sharedPlaylists === 'object' ? parsed.sharedPlaylists : {},
           collabPlaylists: parsed.collabPlaylists && typeof parsed.collabPlaylists === 'object' ? parsed.collabPlaylists : {},
           trackComments: parsed.trackComments && typeof parsed.trackComments === 'object' ? parsed.trackComments : {},
-          directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
           listeningRooms: parsed.listeningRooms && typeof parsed.listeningRooms === 'object' && Object.keys(parsed.listeningRooms).length > 0
             ? parsed.listeningRooms
             : defaultListeningRooms(),
@@ -4166,7 +4153,6 @@ export async function createApp(options?: {
       sharedPlaylists: {},
       collabPlaylists: {},
       trackComments: {},
-      directMessages: [],
       listeningRooms: defaultListeningRooms(),
       socialNotifications: [],
       moderationReports: [],
@@ -4446,8 +4432,8 @@ export async function createApp(options?: {
         id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         username: cleanUsername,
         email: cleanEmail,
-        subject: '【Zero Music】アカウント登録が完了しました',
-        body: `${cleanUsername} 様、Zero Musicへのご登録ありがとうございます。プレイリスト・お気に入り・履歴のクラウド同期とお気に入りアーティストの最新通知が有効になりました。`,
+        subject: '【Kaito Music】アカウント登録が完了しました',
+        body: `${cleanUsername} 様、Kaito Musicへのご登録ありがとうございます。プレイリスト・お気に入り・履歴のクラウド同期とお気に入りアーティストの最新通知が有効になりました。`,
         type: 'welcome',
         timestamp: now,
         status: 'delivered',
@@ -4687,7 +4673,7 @@ export async function createApp(options?: {
       id: notifId,
       username: cleanUser,
       email: targetEmail,
-      subject: subject || '【Zero Music】通知テスト',
+      subject: subject || '【Kaito Music】通知テスト',
       body: body || `${targetEmail} 宛てのリアルタイム通知です。通知システムが正常に稼働しています。`,
       type: type || 'test',
       timestamp: now,
@@ -5154,8 +5140,6 @@ export async function createApp(options?: {
         typeof body.commentsEnabled === 'boolean'
           ? body.commentsEnabled
           : current.commentsEnabled,
-      dmsEnabled:
-        typeof body.dmsEnabled === 'boolean' ? body.dmsEnabled : current.dmsEnabled,
     };
 
     appState.siteSettings = nextSettings;
@@ -5463,24 +5447,6 @@ export async function createApp(options?: {
         broadcastToRoom(payload.roomId, ev);
         events.push(ev);
       }
-    } else if (payload.type === 'party:chat' && payload.roomId && payload.text) {
-      const room = appState.listeningRooms[payload.roomId];
-      if (room) {
-        const { sanitized } = sanitizeText(payload.text);
-        const chatMsg = {
-          id: `chat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          username: payload.username || '匿名リスナー',
-          text: sanitized,
-          timestamp: new Date().toISOString(),
-          type: 'chat' as const,
-        };
-        room.chatMessages.push(chatMsg);
-        if (room.chatMessages.length > 200) room.chatMessages.splice(0, room.chatMessages.length - 200);
-        saveStorage();
-        const ev = { type: 'party:new_chat', roomId: payload.roomId, message: chatMsg };
-        broadcastToRoom(payload.roomId, ev);
-        events.push(ev);
-      }
     } else if (payload.type === 'party:queue_add' && payload.roomId && payload.track) {
       const room = appState.listeningRooms[payload.roomId];
       if (room) {
@@ -5541,8 +5507,6 @@ export async function createApp(options?: {
         broadcastToRoom(payload.roomId, ev);
         events.push({ type: 'party:room_state', room }, ev);
       }
-    } else if (payload.type === 'dm:typing' && payload.recipient) {
-      broadcastToUser(payload.recipient, { type: 'dm:typing', sender: payload.username });
     } else if (payload.type === 'connect:bind' || payload.type === 'collab:subscribe') {
       // Bound metadata is transmitted on subsequent /api/realtime/poll query params
     }
@@ -5675,30 +5639,6 @@ export async function createApp(options?: {
             break;
           }
 
-          case 'party:chat': {
-            const roomId = meta.currentRoomId || payload.roomId;
-            const room = appState.listeningRooms[roomId];
-            if (room && payload.text) {
-              const { sanitized } = sanitizeText(payload.text);
-              const chatMsg = {
-                id: `chat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                username: meta.username || payload.username || '匿名リスナー',
-                text: sanitized,
-                timestamp: new Date().toISOString(),
-                type: 'chat' as const,
-              };
-              room.chatMessages.push(chatMsg);
-              if (room.chatMessages.length > 200) room.chatMessages.splice(0, room.chatMessages.length - 200);
-              saveStorage();
-              broadcastToRoom(roomId, {
-                type: 'party:new_chat',
-                roomId,
-                message: chatMsg,
-              });
-            }
-            break;
-          }
-
           case 'party:queue_add': {
             const roomId = meta.currentRoomId || payload.roomId;
             const room = appState.listeningRooms[roomId];
@@ -5776,14 +5716,6 @@ export async function createApp(options?: {
           case 'collab:subscribe': {
             if (payload.code) meta.collabCode = String(payload.code).toUpperCase();
             wsClients.set(ws, meta);
-            break;
-          }
-
-          case 'dm:typing': {
-            broadcastToUser(payload.recipient, {
-              type: 'dm:typing',
-              sender: meta.username,
-            });
             break;
           }
         }
@@ -5949,239 +5881,6 @@ export async function createApp(options?: {
       commentId: id,
     });
     res.json({ success: true, message: 'コメントを削除しました' });
-  });
-
-  // --- REST API: 1-on-1 Direct Messaging (DM) ---
-  function getConvId(u1: string, u2: string): string {
-    return [u1.toLowerCase(), u2.toLowerCase()].sort().join('___');
-  }
-
-  app.get('/api/dm/conversations', (req, res) => {
-    const username = String(req.query.username || '').trim().toLowerCase();
-    if (!username) return res.status(400).json({ error: 'Username is required' });
-
-    const convMap = new Map<string, DirectMessage>();
-    const unreadMap = new Map<string, number>();
-
-    // Scan messages
-    for (const msg of appState.directMessages) {
-      const isSender = msg.sender.toLowerCase() === username;
-      const isRecipient = msg.recipient.toLowerCase() === username;
-      if (isSender || isRecipient) {
-        const otherUser = isSender ? msg.recipient : msg.sender;
-        const convId = getConvId(username, otherUser);
-        const existing = convMap.get(convId);
-        if (!existing || new Date(msg.timestamp) > new Date(existing.timestamp)) {
-          convMap.set(convId, msg);
-        }
-        if (isRecipient && !msg.read) {
-          unreadMap.set(convId, (unreadMap.get(convId) || 0) + 1);
-        }
-      }
-    }
-
-    // Also include all registered users so you can easily start a DM with anyone
-    const registeredUsers = appState.accounts.map((a) => a.username);
-    const result: any[] = [];
-
-    // Collect active presence
-    const onlineMap = new Map<string, { nowPlaying?: any }>();
-    for (const meta of wsClients.values()) {
-      if (meta.username) {
-        onlineMap.set(meta.username.toLowerCase(), { nowPlaying: meta.nowPlaying });
-      }
-    }
-
-    // Include existing conversations first
-    for (const [convId, lastMessage] of convMap.entries()) {
-      const otherUser = lastMessage.sender.toLowerCase() === username ? lastMessage.recipient : lastMessage.sender;
-      const presence = onlineMap.get(otherUser.toLowerCase());
-      result.push({
-        convId,
-        withUser: otherUser,
-        lastMessage,
-        unreadCount: unreadMap.get(convId) || 0,
-        isOnline: Boolean(presence),
-        nowPlaying: presence?.nowPlaying,
-      });
-    }
-
-    // Add remaining registered users without convos yet
-    for (const regUser of registeredUsers) {
-      if (regUser.toLowerCase() === username) continue;
-      const exists = result.find((r) => r.withUser.toLowerCase() === regUser.toLowerCase());
-      if (!exists) {
-        const presence = onlineMap.get(regUser.toLowerCase());
-        result.push({
-          convId: getConvId(username, regUser),
-          withUser: regUser,
-          lastMessage: null,
-          unreadCount: 0,
-          isOnline: Boolean(presence),
-          nowPlaying: presence?.nowPlaying,
-        });
-      }
-    }
-
-    res.json({ conversations: result });
-  });
-
-  app.get('/api/dm/messages', (req, res) => {
-    const user1 = String(req.query.user1 || '').trim().toLowerCase();
-    const user2 = String(req.query.user2 || '').trim().toLowerCase();
-    if (!user1 || !user2) return res.status(400).json({ error: 'user1 and user2 are required' });
-
-    const convId = getConvId(user1, user2);
-    const messages = appState.directMessages.filter((m) => m.conversationId === convId);
-
-    // Auto mark as read for user1
-    let changed = false;
-    for (const m of messages) {
-      if (m.recipient.toLowerCase() === user1 && !m.read) {
-        m.read = true;
-        changed = true;
-      }
-    }
-    if (changed) {
-      saveStorage();
-      broadcastToUser(user2, {
-        type: 'dm:read_ack',
-        conversationId: convId,
-        reader: user1,
-      });
-    }
-
-    res.json({ messages });
-  });
-
-  app.post('/api/dm/send', (req, res) => {
-    if (appState.siteSettings && !appState.siteSettings.dmsEnabled) {
-      return res.status(403).json({
-        error: '現在、管理者によりダイレクトメッセージ送信が一時停止されています',
-      });
-    }
-    const { sender, recipient, content, trackCard, playlistCard } = req.body;
-    const cleanSender = String(sender || '').trim();
-    const cleanRecipient = String(recipient || '').trim();
-
-    if (!cleanSender || !cleanRecipient) {
-      return res.status(400).json({ error: '送信者と受信者を指定してください' });
-    }
-
-    if (isUserBanned(cleanSender)) {
-      return res.status(403).json({ error: 'アカウントが停止されています' });
-    }
-
-    // Check block list
-    const recipientBlocks = appState.blockedUsers[cleanRecipient.toLowerCase()] || [];
-    if (recipientBlocks.includes(cleanSender.toLowerCase())) {
-      return res.status(403).json({ error: 'このユーザーへのメッセージ送信はブロックされています' });
-    }
-
-    const { sanitized } = sanitizeText(content || '');
-    const convId = getConvId(cleanSender, cleanRecipient);
-
-    const message: DirectMessage = {
-      id: `dm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      conversationId: convId,
-      sender: cleanSender,
-      recipient: cleanRecipient,
-      content: sanitized || undefined,
-      trackCard: trackCard || undefined,
-      playlistCard: playlistCard || undefined,
-      timestamp: new Date().toISOString(),
-      read: false,
-      reactions: {},
-    };
-
-    appState.directMessages.push(message);
-    if (appState.directMessages.length > 2000) {
-      appState.directMessages.splice(0, appState.directMessages.length - 2000);
-    }
-
-    // Send push notification to recipient
-    sendSocialNotification({
-      recipient: cleanRecipient,
-      sender: cleanSender,
-      type: 'dm',
-      title: `${cleanSender} さんからメッセージが届きました`,
-      body: trackCard
-        ? `🎵 楽曲「${trackCard.title}」をシェアしました`
-        : playlistCard
-        ? `📁 プレイリスト「${playlistCard.name}」をシェアしました`
-        : sanitized,
-      data: { sender: cleanSender, conversationId: convId },
-    });
-
-    saveStorage();
-
-    // Broadcast live over WebSocket to both parties
-    const payload = {
-      type: 'dm:new',
-      message,
-    };
-    broadcastToUser(cleanSender, payload);
-    broadcastToUser(cleanRecipient, payload);
-
-    res.json({ success: true, message });
-  });
-
-  app.post('/api/dm/react', (req, res) => {
-    const { messageId, emoji, username } = req.body;
-    const cleanUser = String(username || '').trim();
-    const cleanEmoji = String(emoji || '').trim();
-
-    const target = appState.directMessages.find((m) => m.id === messageId);
-    if (!target) return res.status(404).json({ error: 'メッセージが見つかりません' });
-
-    if (!target.reactions) target.reactions = {};
-    if (!target.reactions[cleanEmoji]) target.reactions[cleanEmoji] = [];
-
-    const existingIdx = target.reactions[cleanEmoji].indexOf(cleanUser);
-    if (existingIdx === -1) {
-      target.reactions[cleanEmoji].push(cleanUser);
-    } else {
-      target.reactions[cleanEmoji].splice(existingIdx, 1);
-      if (target.reactions[cleanEmoji].length === 0) {
-        delete target.reactions[cleanEmoji];
-      }
-    }
-
-    saveStorage();
-    const payload = {
-      type: 'dm:reaction_updated',
-      messageId,
-      reactions: target.reactions,
-    };
-    broadcastToUser(target.sender, payload);
-    broadcastToUser(target.recipient, payload);
-
-    res.json({ success: true, reactions: target.reactions });
-  });
-
-  app.post('/api/dm/read', (req, res) => {
-    const { conversationId, reader, sender } = req.body;
-    const cleanReader = String(reader || '').trim().toLowerCase();
-    let updated = 0;
-
-    for (const m of appState.directMessages) {
-      if (m.conversationId === conversationId && m.recipient.toLowerCase() === cleanReader && !m.read) {
-        m.read = true;
-        updated++;
-      }
-    }
-
-    if (updated > 0) {
-      saveStorage();
-      if (sender) {
-        broadcastToUser(sender, {
-          type: 'dm:read_ack',
-          conversationId,
-          reader: cleanReader,
-        });
-      }
-    }
-    res.json({ success: true, updated });
   });
 
   // --- REST API: Listening Party & Rooms (同時試聴セッション) ---
@@ -6439,7 +6138,6 @@ export async function createApp(options?: {
       isPlaying: r.isPlaying,
       currentTrack: r.currentTrack || null,
       participantCount: (r.participants || []).length,
-      chatCount: (r.chatMessages || []).length,
       queueCount: (r.queue || []).length,
     }));
 
@@ -6471,23 +6169,6 @@ export async function createApp(options?: {
       sharedPlaylists,
       collabPlaylists,
     });
-  });
-
-  app.post('/api/admin/rooms/:id/clear-chat', requireAdminAuth, (req, res) => {
-    const room = appState.listeningRooms[req.params.id];
-    if (!room) return res.status(404).json({ error: 'ルームが見つかりません' });
-    room.chatMessages = [
-      {
-        id: `sys_clear_${Date.now()}`,
-        username: 'System',
-        text: '管理者によりルームのチャット履歴が消去されました',
-        timestamp: new Date().toISOString(),
-        type: 'system',
-      },
-    ];
-    saveStorage();
-    broadcast({ type: 'party:chat_cleared', roomId: room.id, chatMessages: room.chatMessages });
-    res.json({ success: true, message: `「${room.name}」のチャット履歴を消去しました` });
   });
 
   app.delete('/api/admin/rooms/:id', requireAdminAuth, (req, res) => {
@@ -6548,74 +6229,6 @@ export async function createApp(options?: {
     res.json({ success: true, isBanned, bannedUsers: appState.bannedUsers });
   });
 
-  // --- Admin Direct Messages Audit & Surveillance (全ユーザー間DM監視・監査) ---
-  app.get('/api/admin/dm/all', requireAdminAuth, (req, res) => {
-    // Group all direct messages by conversationId
-    const convMap = new Map<string, {
-      conversationId: string;
-      participants: [string, string];
-      messageCount: number;
-      lastTimestamp: string;
-      messages: DirectMessage[];
-    }>();
-
-    for (const msg of appState.directMessages) {
-      let group = convMap.get(msg.conversationId);
-      if (!group) {
-        const parts = msg.conversationId.split('___');
-        const p1 = parts[0] || msg.sender;
-        const p2 = parts[1] || msg.recipient;
-        group = {
-          conversationId: msg.conversationId,
-          participants: [p1, p2],
-          messageCount: 0,
-          lastTimestamp: msg.timestamp,
-          messages: [],
-        };
-        convMap.set(msg.conversationId, group);
-      }
-      group.messageCount++;
-      group.messages.push(msg);
-      if (new Date(msg.timestamp) > new Date(group.lastTimestamp)) {
-        group.lastTimestamp = msg.timestamp;
-      }
-    }
-
-    // Sort conversations by most recent message
-    const conversations = Array.from(convMap.values()).sort(
-      (a, b) => new Date(b.lastTimestamp).getTime() - new Date(a.lastTimestamp).getTime()
-    );
-
-    res.json({
-      totalMessages: appState.directMessages.length,
-      totalConversations: conversations.length,
-      conversations,
-    });
-  });
-
-  // Admin delete specific DM message
-  app.delete('/api/admin/dm/message/:id', requireAdminAuth, (req, res) => {
-    const { id } = req.params;
-    const idx = appState.directMessages.findIndex((m) => m.id === id);
-    if (idx === -1) {
-      return res.status(404).json({ error: 'メッセージが見つかりません' });
-    }
-
-    const deleted = appState.directMessages.splice(idx, 1)[0];
-    saveStorage();
-
-    // Broadcast deletion so open chat windows update
-    const payload = {
-      type: 'dm:deleted',
-      messageId: id,
-      conversationId: deleted.conversationId,
-    };
-    broadcastToUser(deleted.sender, payload);
-    broadcastToUser(deleted.recipient, payload);
-
-    res.json({ success: true, message: 'DMメッセージを強制削除しました', deletedId: id });
-  });
-
   // --- Freemake Audio/Video Downloader & Conversion Engine ---
   registerFreemakeRoutes(app, getInnertube);
 
@@ -6644,7 +6257,7 @@ export async function createApp(options?: {
   // --- Podcasts Directory, RSS Parser & Video Podcasts ---
   registerPodcastRoutes(app, getInnertube);
 
-  // --- Zero Connect, Real-Time Collaborative Playlists & Friend Blend ---
+  // --- Kaito Connect, Real-Time Collaborative Playlists & Friend Blend ---
   registerConnectAndJamRoutes(app, {
     getAccounts: () => appState.accounts,
     getCollabPlaylists: () => {

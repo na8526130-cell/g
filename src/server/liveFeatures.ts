@@ -461,7 +461,7 @@ export async function fetchRealArtistLiveSetlists(
               artist: normalizeArtistName(v.author || cleanArtist) || cleanArtist,
               duration: v.duration || '',
               durationSeconds: parseTimestampToSec(v.duration || '') || 0,
-              thumbnail: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+              thumbnail: `https://i.ytimg.com/vi/${v.id}/maxresdefault.jpg`,
               setlistIndex: idx + 1,
             }))
             .filter((t: any) => t.title.length > 0);
@@ -547,7 +547,7 @@ export async function fetchRealArtistLiveSetlists(
                     artist: normalizeArtistName(cleanArtist) || cleanArtist,
                     duration: hit.duration || '',
                     durationSeconds: parseTimestampToSec(hit.duration || '') || 0,
-                    thumbnail: `https://i.ytimg.com/vi/${hit.id}/hqdefault.jpg`,
+                    thumbnail: `https://i.ytimg.com/vi/${hit.id}/maxresdefault.jpg`,
                     setlistIndex: idx + 1,
                     timestampSec: song.timestampSec,
                   };
@@ -565,7 +565,7 @@ export async function fetchRealArtistLiveSetlists(
               sourceTitle: vidTitle,
               sourceVideoId: vidId,
               sourceType: 'live-video',
-              thumbnail: `https://i.ytimg.com/vi/${vidId}/hqdefault.jpg`,
+              thumbnail: `https://i.ytimg.com/vi/${vidId}/maxresdefault.jpg`,
               tracks: resolvedTracks,
             });
           }

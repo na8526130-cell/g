@@ -64,7 +64,6 @@ export interface SiteSettings {
   allowNewRegistrations: boolean;
   sharedOfflineUploadEnabled: boolean;
   commentsEnabled: boolean;
-  dmsEnabled: boolean;
 }
 
 export interface SyncedAccountLibrary {
@@ -91,7 +90,6 @@ export interface SyncedAccountLibrary {
     floatingLyricsOverlay?: boolean;
     canvasEnabled?: boolean;
     backgroundPlaybackEnabled?: boolean;
-    dmUiVisible?: boolean;
   };
 }
 
@@ -1212,58 +1210,6 @@ export const api = {
     return res.json();
   },
 
-  // --- Direct Messaging (DM) ---
-  async getConversations(username: string) {
-    const res = await fetch(`/api/dm/conversations?username=${encodeURIComponent(username)}`);
-    if (!res.ok) return { conversations: [] };
-    return res.json();
-  },
-
-  async getMessages(user1: string, user2: string) {
-    const res = await fetch(
-      `/api/dm/messages?user1=${encodeURIComponent(user1)}&user2=${encodeURIComponent(user2)}`
-    );
-    if (!res.ok) return { messages: [] };
-    return res.json();
-  },
-
-  async sendDirectMessage(payload: {
-    sender: string;
-    recipient: string;
-    content?: string;
-    trackCard?: any;
-    playlistCard?: any;
-  }) {
-    const res = await fetch('/api/dm/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'メッセージの送信に失敗しました');
-    }
-    return res.json();
-  },
-
-  async reactDirectMessage(messageId: string, emoji: string, username: string) {
-    const res = await fetch('/api/dm/react', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messageId, emoji, username }),
-    });
-    return res.json();
-  },
-
-  async markDirectMessageRead(conversationId: string, reader: string, sender?: string) {
-    const res = await fetch('/api/dm/read', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId, reader, sender }),
-    });
-    return res.json();
-  },
-
   // --- Listening Party & Lounges ---
   async getPartyRooms() {
     const res = await fetch('/api/party/rooms');
@@ -1395,24 +1341,6 @@ export const api = {
     return res.json();
   },
 
-  // --- Admin All Direct Messages Inspection (全ユーザー間DM監視・監査) ---
-  async getAdminAllDms() {
-    const res = await adminFetch('/api/admin/dm/all');
-    if (!res.ok) throw new Error('DMログの取得に失敗しました');
-    return res.json();
-  },
-
-  async deleteAdminDmMessage(messageId: string) {
-    const res = await adminFetch(`/api/admin/dm/message/${encodeURIComponent(messageId)}`, {
-      method: 'DELETE',
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'メッセージの削除に失敗しました');
-    }
-    return res.json();
-  },
-
   // --- Admin Shared Offline Management ---
   async getAdminSharedOfflineTracks() {
     const res = await adminFetch('/api/admin/shared-offline');
@@ -1455,7 +1383,6 @@ export const api = {
     allowNewRegistrations?: boolean;
     sharedOfflineUploadEnabled?: boolean;
     commentsEnabled?: boolean;
-    dmsEnabled?: boolean;
   }): Promise<{ success: boolean; settings: SiteSettings; message: string }> {
     const res = await adminFetch('/api/admin/site-settings', {
       method: 'POST',
@@ -1556,17 +1483,6 @@ export const api = {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || 'コンテンツ管理一覧の取得に失敗しました');
-    }
-    return res.json();
-  },
-
-  async clearAdminRoomChat(roomId: string) {
-    const res = await adminFetch(`/api/admin/rooms/${encodeURIComponent(roomId)}/clear-chat`, {
-      method: 'POST',
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'チャットの消去に失敗しました');
     }
     return res.json();
   },
@@ -1755,7 +1671,7 @@ export const api = {
     return res.json();
   },
 
-  // --- Zero Connect (Cross-Device Remote Control) ---
+  // --- Kaito Connect (Cross-Device Remote Control) ---
   async registerConnectDevice(payload: {
     deviceId: string;
     name: string;

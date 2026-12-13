@@ -155,7 +155,7 @@ export const ConnectDeviceModal: React.FC = () => {
   const handleApplyPairing = (e: React.FormEvent) => {
     e.preventDefault();
     const raw = joinCodeInput.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-    const code = /^\d{4}$/.test(raw) ? `ZM-${raw}` : raw.slice(0, 16);
+    const code = /^\d{4}$/.test(raw) ? `KM-${raw}` : raw.slice(0, 16);
     if (!code) return;
     setPairingCode(code);
     setJoinCodeInput(code);
@@ -226,7 +226,7 @@ export const ConnectDeviceModal: React.FC = () => {
         source.currentTrack,
         source.queue && source.queue.length > 0 ? source.queue : undefined,
         {
-          source: `Zero Connect (${source.name}から引継)`,
+          source: `Kaito Connect (${source.name}から引継)`,
           subtitle: source.currentTrack.artist,
         }
       );
@@ -271,7 +271,7 @@ export const ConnectDeviceModal: React.FC = () => {
         <div className="px-6 py-4 flex items-center justify-between border-b border-white/5">
           <div>
             <h3 className="text-lg font-black text-white tracking-tight flex items-center gap-2">
-              <span>Zero Connect</span>
+              <span>Kaito Connect</span>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                 マルチ端末遠隔操作
               </span>
@@ -341,7 +341,7 @@ export const ConnectDeviceModal: React.FC = () => {
                     type="text"
                     value={joinCodeInput}
                     onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                    placeholder="ZM-1234"
+                    placeholder="KM-1234"
                     className="w-24 px-2 py-1 rounded-lg bg-neutral-900 border border-neutral-700 text-xs font-mono font-bold text-emerald-300 focus:outline-none focus:border-emerald-500"
                   />
                   <button

@@ -6,6 +6,12 @@ import Hls, {
   LoaderStats,
 } from 'hls.js';
 import { bridgeFetch } from './ytStreamBridge';
+import {
+  getTempCachedStream,
+  putTempCachedStream,
+  STREAM_TTL_MANIFEST_MS,
+  STREAM_TTL_SEGMENT_MS,
+} from './streamTempCache';
 
 const activeHlsMap = new WeakMap<HTMLMediaElement, Hls>();
 const attachedUrlMap = new WeakMap<HTMLMediaElement, string>();
@@ -130,56 +136,99 @@ class BridgeHlsLoader implements Loader<LoaderContext> {
     }
 
     const isArrayBuf = context.responseType === 'arraybuffer';
+    const cacheKind: 'binary' | 'text' = isArrayBuf ? 'binary' : 'text';
     const timeoutMs =
       config?.loadPolicy?.maxLoadTimeMs ||
       config?.timeout ||
       20000;
 
-    bridgeFetch(targetUrl, {
-      method: 'GET',
-      asArrayBuffer: isArrayBuf,
-      timeoutMs: Math.max(8000, Math.min(30000, timeoutMs)),
-      signal: ctrl.signal,
-    })
-      .then((res) => {
-        if (this.stats.aborted) return;
-        const endTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        this.stats.loading.first = endTs;
-        this.stats.loading.end = endTs;
+    (async () => {
+      const cached = await getTempCachedStream(targetUrl, cacheKind);
+      if (this.stats.aborted) return;
 
-        const data = isArrayBuf ? res.buffer || new ArrayBuffer(0) : res.text || '';
+      if (cached) {
+        const cachedData = isArrayBuf
+          ? (cached.buffer ? cached.buffer.slice(0) : new ArrayBuffer(0))
+          : (cached.text || '');
         const byteLen = isArrayBuf
-          ? (data as ArrayBuffer).byteLength
-          : String(data).length;
-        this.stats.loaded = byteLen;
-        this.stats.total = res.contentLength || byteLen;
-        this.stats.chunkCount = 1;
+          ? (cachedData as ArrayBuffer).byteLength
+          : String(cachedData).length;
+        if (byteLen > 0) {
+          const endTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          this.stats.loading.first = endTs;
+          this.stats.loading.end = endTs;
+          this.stats.loaded = byteLen;
+          this.stats.total = cached.contentLength || byteLen;
+          this.stats.chunkCount = 1;
+          this.stats.bwEstimate = 50_000_000;
+          callbacks.onSuccess(
+            {
+              url: context.url,
+              data: cachedData,
+              code: 200,
+            },
+            this.stats,
+            context,
+            null
+          );
+          return;
+        }
+      }
 
-        callbacks.onSuccess(
-          {
-            url: context.url,
-            data,
-            code: res.status || 200,
-          },
-          this.stats,
-          context,
-          null
-        );
-      })
-      .catch((err: any) => {
-        if (this.stats.aborted || err?.name === 'AbortError') {
-          callbacks.onAbort?.(this.stats, context, null);
-          return;
-        }
-        const msg = String(err?.message || err || 'Network error');
-        if (msg.includes('タイムアウト')) {
-          callbacks.onTimeout(this.stats, context, null);
-          return;
-        }
-        const codeMatch = msg.match(/HTTP\s+(\d+)/i);
-        const code = codeMatch ? Number(codeMatch[1]) : 0;
-        callbacks.onError({ code, text: msg }, context, null, this.stats);
+      const res = await bridgeFetch(targetUrl, {
+        method: 'GET',
+        asArrayBuffer: isArrayBuf,
+        timeoutMs: Math.max(8000, Math.min(30000, timeoutMs)),
+        signal: ctrl.signal,
       });
+
+      if (this.stats.aborted) return;
+      const endTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this.stats.loading.first = endTs;
+      this.stats.loading.end = endTs;
+
+      const data = isArrayBuf ? res.buffer || new ArrayBuffer(0) : res.text || '';
+      const byteLen = isArrayBuf
+        ? (data as ArrayBuffer).byteLength
+        : String(data).length;
+      this.stats.loaded = byteLen;
+      this.stats.total = res.contentLength || byteLen;
+      this.stats.chunkCount = 1;
+
+      if (byteLen > 0 && (res.status || 200) < 400) {
+        void putTempCachedStream(targetUrl, cacheKind, {
+          buffer: isArrayBuf ? (data as ArrayBuffer) : undefined,
+          text: isArrayBuf ? undefined : String(data),
+          contentType: res.contentType,
+          contentLength: res.contentLength || byteLen,
+          ttlMs: isArrayBuf ? STREAM_TTL_SEGMENT_MS : STREAM_TTL_MANIFEST_MS,
+        });
+      }
+
+      callbacks.onSuccess(
+        {
+          url: context.url,
+          data,
+          code: res.status || 200,
+        },
+        this.stats,
+        context,
+        null
+      );
+    })().catch((err: any) => {
+      if (this.stats.aborted || err?.name === 'AbortError') {
+        callbacks.onAbort?.(this.stats, context, null);
+        return;
+      }
+      const msg = String(err?.message || err || 'Network error');
+      if (msg.includes('タイムアウト')) {
+        callbacks.onTimeout(this.stats, context, null);
+        return;
+      }
+      const codeMatch = msg.match(/HTTP\s+(\d+)/i);
+      const code = codeMatch ? Number(codeMatch[1]) : 0;
+      callbacks.onError({ code, text: msg }, context, null, this.stats);
+    });
   }
 }
 

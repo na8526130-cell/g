@@ -24,8 +24,6 @@ import {
   Plus,
   Music,
   Disc3,
-  MessageSquare,
-  EyeOff,
   AlertTriangle,
 } from 'lucide-react';
 import { Track } from '../types/music';
@@ -57,8 +55,6 @@ export const AccountModal: React.FC = () => {
     lastCloudSyncAt,
     isSyncingCloud,
     syncAccountNow,
-    dmUiVisible,
-    toggleDmUiVisible,
     siteSettings,
   } = usePlayer();
 
@@ -219,8 +215,8 @@ export const AccountModal: React.FC = () => {
       await api.sendNotification({
         username: currentUser.username,
         email: currentUser.email,
-        subject: '【Zero Music】リアルタイム通知テスト (配信成功)',
-        body: `Zero Musicより${currentUser.username}様宛のリアルタイム通知テストです。お気に入り楽曲やプレイリストの最新情報が配信されます。`,
+        subject: '【Kaito Music】リアルタイム通知テスト (配信成功)',
+        body: `Kaito Musicより${currentUser.username}様宛のリアルタイム通知テストです。お気に入り楽曲やプレイリストの最新情報が配信されます。`,
         type: 'test',
       });
       showToast('通知を送信しました');
@@ -961,36 +957,6 @@ export const AccountModal: React.FC = () => {
 
           {/* Regular-User JSON Export & Import Backup (Visible for both Guest and Logged-in Users) */}
           <UserBackupJsonPanel compact />
-
-          {/* UI Display Settings (Visible for both Guest and Logged-in Users) */}
-          <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                dmUiVisible ? 'bg-cyan-500/15 text-cyan-400' : 'bg-neutral-800 text-neutral-500'
-              }`}>
-                {dmUiVisible ? <MessageSquare className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-white">DM（ダイレクトメッセージ）UI表示</p>
-                <p className="text-[11px] text-neutral-400">
-                  {dmUiVisible
-                    ? 'ヘッダー・ナビバーにDMボタンを表示中'
-                    : 'DMボタンとDMチャットUIを非表示にしています'}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={toggleDmUiVisible}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
-                dmUiVisible
-                  ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700'
-                  : 'bg-cyan-600 hover:bg-cyan-500 text-white shadow'
-              }`}
-            >
-              {dmUiVisible ? 'UIを消す' : 'UIを表示する'}
-            </button>
-          </div>
         </div>
 
         {/* Footer */}

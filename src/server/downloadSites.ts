@@ -600,7 +600,7 @@ async function searchAudius(
     const res = await fetch(
       `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(
         keyword
-      )}&app_name=ZeroMusic`,
+      )}&app_name=KaitoMusic`,
       { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(4500) }
     );
     if (!res.ok) return [];
@@ -638,7 +638,7 @@ async function searchAudius(
           resolveStream: async () => {
             const url = `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(
               trackId
-            )}/stream?app_name=ZeroMusic`;
+            )}/stream?app_name=KaitoMusic`;
             const probe = await helpers.probeRemoteStream(url, { 'User-Agent': BROWSER_UA });
             if (!probe.ok) return null;
             if (helpers.isVercel && probe.totalSize > 4_350_000) return null;
@@ -704,24 +704,37 @@ async function searchDailymotion(
           hasVideo: true,
           resolveStream: async () => {
             try {
+              const dmHdrs = { 'User-Agent': BROWSER_UA, Referer: 'https://www.dailymotion.com/' };
               const metaRes = await fetch(
                 `https://www.dailymotion.com/player/metadata/video/${encodeURIComponent(videoId)}`,
-                { headers: { 'User-Agent': BROWSER_UA }, signal: AbortSignal.timeout(4500) }
+                { headers: dmHdrs, signal: AbortSignal.timeout(4500) }
               );
               if (!metaRes.ok) return null;
               const meta = (await metaRes.json()) as any;
-              const m3u8 =
-                meta?.qualities?.auto?.[0]?.url ||
-                meta?.qualities?.['380']?.[0]?.url ||
-                meta?.qualities?.['480']?.[0]?.url;
-              if (typeof m3u8 === 'string' && m3u8.startsWith('http')) {
-                return {
-                  url: m3u8,
-                  protocol: 'hls',
-                  headers: { 'User-Agent': BROWSER_UA, Referer: 'https://www.dailymotion.com/' },
-                  durationSec: durSec,
-                  hasVideo: true,
-                };
+              if (meta?.error || !meta?.qualities) return null;
+              const qKeys = ['720', '480', '380', '1080', 'auto', '240'];
+              const candStreams: Array<{ url: string; protocol: 'direct' | 'hls' }> = [];
+              for (const k of qKeys) {
+                const list: any[] = Array.isArray(meta.qualities?.[k]) ? meta.qualities[k] : [];
+                for (const item of list) {
+                  if (typeof item?.url === 'string' && item.url.startsWith('http')) {
+                    const isMp4 = String(item.type || '').includes('mp4') || item.url.includes('.mp4');
+                    candStreams.push({ url: item.url, protocol: isMp4 ? 'direct' : 'hls' });
+                  }
+                }
+              }
+              candStreams.sort((a, b) => (a.protocol === 'direct' ? 0 : 1) - (b.protocol === 'direct' ? 0 : 1));
+              for (const cs of candStreams.slice(0, 3)) {
+                const probe = await helpers.probeRemoteStream(cs.url, dmHdrs);
+                if (probe.ok) {
+                  return {
+                    url: cs.url,
+                    protocol: cs.protocol,
+                    headers: dmHdrs,
+                    durationSec: durSec,
+                    hasVideo: true,
+                  };
+                }
               }
             } catch {}
             return null;
@@ -865,9 +878,14 @@ async function searchOdysee(
           hasVideo,
           resolveStream: async () => {
             try {
+              const odyHeaders = {
+                'User-Agent': BROWSER_UA,
+                Referer: 'https://odysee.com/',
+                Origin: 'https://odysee.com',
+              };
               const gr = await fetch('https://api.na-backend.odysee.com/api/v1/proxy?m=get', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'User-Agent': BROWSER_UA },
+                headers: { 'Content-Type': 'application/json', ...odyHeaders },
                 body: JSON.stringify({ jsonrpc: '2.0', method: 'get', params: { uri } }),
                 signal: AbortSignal.timeout(4500),
               });
@@ -875,10 +893,10 @@ async function searchOdysee(
               const gj = (await gr.json()) as any;
               const streamUrl = String(gj?.result?.streaming_url || '').trim();
               if (!streamUrl.startsWith('http')) return null;
-              const probe = await helpers.probeRemoteStream(streamUrl, { 'User-Agent': BROWSER_UA });
+              const probe = await helpers.probeRemoteStream(streamUrl, odyHeaders);
               if (!probe.ok) return null;
               if (helpers.isVercel && !hasVideo && probe.totalSize > 4_350_000) return null;
-              return { url: streamUrl, protocol: 'direct', durationSec: durSec, hasVideo };
+              return { url: streamUrl, protocol: 'direct', headers: odyHeaders, durationSec: durSec, hasVideo };
             } catch {
               return null;
             }

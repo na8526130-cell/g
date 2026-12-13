@@ -10,8 +10,6 @@ import {
   Play,
   Pause,
   SkipForward,
-  MessageSquare,
-  Send,
   Plus,
   Sparkles,
   Music,
@@ -64,7 +62,6 @@ export const ListeningPartyView: React.FC = () => {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [activeRoom, setActiveRoom] = useState<ListeningPartyRoom | null>(null);
   const [loading, setLoading] = useState(false);
-  const [chatInput, setChatInput] = useState('');
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomDesc, setNewRoomDesc] = useState('');
@@ -72,11 +69,6 @@ export const ListeningPartyView: React.FC = () => {
   const [jamQuery, setJamQuery] = useState('');
   const [jamResults, setJamResults] = useState<Track[]>([]);
   const [jamSearching, setJamSearching] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-
-  const scrollChatToBottom = () => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
 
   const loadRooms = () => {
     setLoading(true);
@@ -96,7 +88,6 @@ export const ListeningPartyView: React.FC = () => {
         );
         if (activeRoomId === payload.room.id) {
           setActiveRoom(payload.room);
-          setTimeout(scrollChatToBottom, 100);
         }
       }
     });
@@ -118,35 +109,9 @@ export const ListeningPartyView: React.FC = () => {
       }
     });
 
-    const unsubChat = socialSocket.on('party:new_chat', (payload: any) => {
-      if (activeRoomId === payload.roomId) {
-        setActiveRoom((prev) => {
-          if (!prev) return null;
-          return {
-            ...prev,
-            chatMessages: [...prev.chatMessages, payload.message],
-          };
-        });
-        setTimeout(scrollChatToBottom, 100);
-      }
-    });
-
     const unsubCreated = socialSocket.on('party:room_created', (payload: any) => {
       if (payload.room) {
         setRooms((prev) => [...prev, payload.room]);
-      }
-    });
-
-    const unsubChatCleared = socialSocket.on('party:chat_cleared', (payload: any) => {
-      if (payload?.roomId && activeRoomId === payload.roomId) {
-        setActiveRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                chatMessages: Array.isArray(payload.chatMessages) ? payload.chatMessages : [],
-              }
-            : null
-        );
       }
     });
 
@@ -163,9 +128,7 @@ export const ListeningPartyView: React.FC = () => {
     return () => {
       unsubRoomState();
       unsubSync();
-      unsubChat();
       unsubCreated();
-      unsubChatCleared();
       unsubRoomDeleted();
     };
   }, [activeRoomId, currentTrack?.id, progress]);
@@ -192,14 +155,6 @@ export const ListeningPartyView: React.FC = () => {
       setActiveRoomId(null);
       setActiveRoom(null);
     }
-  };
-
-  const handleSendChat = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeRoomId || !chatInput.trim()) return;
-    const username = currentUser ? currentUser.username : '匿名リスナー';
-    socialSocket.sendPartyChat(activeRoomId, chatInput.trim(), username);
-    setChatInput('');
   };
 
   const isHost = activeRoom && currentUser && activeRoom.hostUsername.toLowerCase() === currentUser.username.toLowerCase();
@@ -274,7 +229,7 @@ export const ListeningPartyView: React.FC = () => {
     e.preventDefault();
     if (!newRoomName.trim()) return;
     try {
-      const host = currentUser ? currentUser.username : 'DJ_Zero';
+      const host = currentUser ? currentUser.username : 'DJ_Kaito';
       const res = await api.createPartyRoom({
         name: newRoomName.trim(),
         description: newRoomDesc.trim(),
@@ -303,7 +258,7 @@ export const ListeningPartyView: React.FC = () => {
             <span>リスニングパーティー ＆ 同時試聴ラウンジ</span>
           </h1>
           <p className="text-xs sm:text-sm text-neutral-400 mt-1">
-            同じ部屋の仲間と完全に同じ秒数で音楽を同時再生しながら、リアルタイムチャットで語り合えます。
+            同じ部屋の仲間と完全に同じ秒数で音楽を同時再生しながら、Jamキューで一緒に盛り上がれます。
           </p>
         </div>
 
@@ -347,9 +302,9 @@ export const ListeningPartyView: React.FC = () => {
 
       {/* Main Room View or Lounge Grid */}
       {activeRoom ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left 2 Cols: Room Player & Stage */}
-          <div className="lg:col-span-2 space-y-4">
+        <div className="space-y-4">
+          {/* Room Player & Stage */}
+          <div className="space-y-4">
             <div className="bg-[#101014] border border-neutral-800 rounded-2xl p-5 sm:p-6 shadow-2xl relative overflow-hidden">
               {/* Room Header bar */}
               <div className="flex items-center justify-between gap-3 mb-6 pb-4 border-b border-neutral-800">
@@ -591,71 +546,6 @@ export const ListeningPartyView: React.FC = () => {
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* Right 1 Col: Live Room Chat */}
-          <div className="bg-[#101014] border border-neutral-800 rounded-2xl flex flex-col h-[600px] shadow-2xl overflow-hidden">
-            <div className="p-4 border-b border-neutral-800 flex items-center justify-between bg-neutral-950/80">
-              <div className="flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-red-500" />
-                <h3 className="font-bold text-white text-sm">ルームライブチャット</h3>
-              </div>
-              <span className="text-[11px] text-neutral-500 font-mono">リアルタイム</span>
-            </div>
-
-            {/* Chat Stream */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {activeRoom.chatMessages?.map((m) => {
-                if (m.type === 'system' || m.type === 'track_change') {
-                  return (
-                    <div key={m.id} className="text-center my-1.5">
-                      <span className="text-[11px] px-2.5 py-1 rounded-full bg-neutral-900 border border-neutral-800 text-neutral-400 font-medium">
-                        {m.text}
-                      </span>
-                    </div>
-                  );
-                }
-                const isMe = currentUser && m.username.toLowerCase() === currentUser.username.toLowerCase();
-                return (
-                  <div key={m.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                    <div className="flex items-center gap-1.5 mb-0.5">
-                      <span className="text-[11px] font-bold text-neutral-400">{m.username}</span>
-                      <span className="text-[9px] text-neutral-600 font-mono">
-                        {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                    <div
-                      className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-medium leading-relaxed max-w-[85%] break-words ${
-                        isMe
-                          ? 'bg-red-600 text-white rounded-br-none'
-                          : 'bg-neutral-900 border border-neutral-800 text-neutral-100 rounded-bl-none'
-                      }`}
-                    >
-                      {m.text}
-                    </div>
-                  </div>
-                );
-              })}
-              <div ref={chatEndRef} />
-            </div>
-
-            {/* Chat Input */}
-            <form onSubmit={handleSendChat} className="p-3 bg-neutral-950 border-t border-neutral-800 flex items-center gap-2">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="ルームでチャットを送信..."
-                className="flex-1 bg-neutral-900 border border-neutral-800 focus:border-red-500 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white placeholder-neutral-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!chatInput.trim()}
-                className="p-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white transition-colors cursor-pointer"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
           </div>
         </div>
       ) : (

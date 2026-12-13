@@ -4,7 +4,6 @@ import {
   Settings,
   Smartphone,
   Monitor,
-  MessageSquare,
   Subtitles,
   Film,
   MessageCircle,
@@ -43,8 +42,6 @@ export const SettingsModal: React.FC = () => {
     setSettingsModalOpen,
     deviceMode,
     setDeviceMode,
-    dmUiVisible,
-    toggleDmUiVisible,
     floatingLyricsOverlay,
     setFloatingLyricsOverlay,
     canvasEnabled,
@@ -234,34 +231,6 @@ export const SettingsModal: React.FC = () => {
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>起動画面を今すぐプレビュー再生</span>
-              </button>
-            </div>
-
-            {/* DM UI Toggle */}
-            <div className="p-3.5 rounded-xl bg-neutral-900/70 border border-neutral-800 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <MessageSquare className="w-4 h-4 text-cyan-400 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-white">DM（ダイレクトメッセージ）UI</p>
-                  <p className="text-xs text-neutral-400 truncate">
-                    ナビバー・通知内のDMボタンを表示
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={dmUiVisible}
-                onClick={toggleDmUiVisible}
-                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
-                  dmUiVisible ? 'bg-cyan-500' : 'bg-neutral-700'
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                    dmUiVisible ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
               </button>
             </div>
 
@@ -623,7 +592,7 @@ export const SettingsModal: React.FC = () => {
               >
                 <Music2 className="w-4 h-4 text-amber-400 shrink-0" />
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-white truncate">Zero Classical 専門館</p>
+                  <p className="text-xs font-bold text-white truncate">Kaito Classical 専門館</p>
                   <p className="text-[10px] text-neutral-400 truncate">作曲家・時代・作品番号</p>
                 </div>
               </button>

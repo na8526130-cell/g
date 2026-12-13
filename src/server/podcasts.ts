@@ -229,7 +229,7 @@ async function searchYouTubeVideoPodcasts(
         publishDate: String(v?.published?.text || ''),
         duration: durText || '30:00',
         durationSeconds: seconds || 1800,
-        thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        thumbnail: `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`,
         videoId: id,
         isVideo: true,
       });

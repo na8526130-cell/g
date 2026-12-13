@@ -1109,14 +1109,14 @@ export const FullScreenPlayerModal: React.FC = () => {
                       subtitle: currentTrack.artist,
                       imageUrl: currentTrack.thumbnail,
                       url: `${window.location.origin}/?track=${encodeURIComponent(currentTrack.id)}`,
-                      codeValue: `zeromusic:track:${currentTrack.id}`,
+                      codeValue: `kaitomusic:track:${currentTrack.id}`,
                       trackId: currentTrack.id,
                     });
                   }}
                   className="w-full py-2.5 text-left text-[15px] font-semibold text-white hover:text-red-400 flex items-center gap-4 transition-colors cursor-pointer"
                 >
                   <QrCode className="w-5 h-5 text-neutral-300" />
-                  <span>zero-musicコードを表示</span>
+                  <span>kaito-musicコードを表示</span>
                 </button>
 
                 <div className="my-1.5 border-t border-white/10" />

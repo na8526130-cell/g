@@ -39,7 +39,7 @@ export const ZeroCodeModal: React.FC = () => {
   const hiddenCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const bars = useMemo(
-    () => buildZeroWaveBars(zeroCodeModalTarget?.codeValue || 'zero-music', 23),
+    () => buildZeroWaveBars(zeroCodeModalTarget?.codeValue || 'kaito-music', 23),
     [zeroCodeModalTarget?.codeValue]
   );
 
@@ -151,14 +151,14 @@ export const ZeroCodeModal: React.FC = () => {
 
       ctx.fillStyle = '#ef4444';
       ctx.font = 'bold 24px -apple-system, BlinkMacSystemFont, monospace';
-      ctx.fillText('zero-musicコード', 450, 1048);
+      ctx.fillText('kaito-musicコード', 450, 1048);
 
       const url = canvas.toDataURL('image/png');
       const a = document.createElement('a');
-      a.download = `${zeroCodeModalTarget.title.replace(/[\/\\?%*:|"<>]/g, '_')}_zerocode.png`;
+      a.download = `${zeroCodeModalTarget.title.replace(/[\/\\?%*:|"<>]/g, '_')}_kaitocode.png`;
       a.href = url;
       a.click();
-      showToast('zero-musicコード画像を保存しました', 'success', 2000);
+      showToast('kaito-musicコード画像を保存しました', 'success', 2000);
     } finally {
       setExporting(false);
     }
@@ -173,10 +173,10 @@ export const ZeroCodeModal: React.FC = () => {
       let targetTrackId = '';
       let targetArtistId = '';
 
-      if (raw.startsWith('zeromusic:track:')) {
-        targetTrackId = raw.replace('zeromusic:track:', '').trim();
-      } else if (raw.startsWith('zeromusic:artist:')) {
-        targetArtistId = raw.replace('zeromusic:artist:', '').trim();
+      if (raw.startsWith('kaitomusic:track:') || raw.startsWith('zeromusic:track:')) {
+        targetTrackId = raw.replace(/^(kaitomusic|zeromusic):track:/, '').trim();
+      } else if (raw.startsWith('kaitomusic:artist:') || raw.startsWith('zeromusic:artist:')) {
+        targetArtistId = raw.replace(/^(kaitomusic|zeromusic):artist:/, '').trim();
       } else if (raw.includes('?track=')) {
         const u = new URL(raw, window.location.origin);
         targetTrackId = u.searchParams.get('track') || '';
@@ -199,7 +199,7 @@ export const ZeroCodeModal: React.FC = () => {
         const res = await api.getTrack(targetTrackId);
         if (res?.track) {
           playTrack(res.track, undefined, {
-            source: 'zero-musicコードから再生中',
+            source: 'kaito-musicコードから再生中',
             subtitle: res.track.artist,
           });
           closeZeroCodeModal();
@@ -224,7 +224,7 @@ export const ZeroCodeModal: React.FC = () => {
         <div className="px-5 py-3.5 border-b border-white/5 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ScanLine className="w-4 h-4 text-red-500" />
-            <span className="text-sm font-black text-white">zero-musicコード</span>
+            <span className="text-sm font-black text-white">kaito-musicコード</span>
           </div>
           <button
             type="button"
@@ -249,7 +249,7 @@ export const ZeroCodeModal: React.FC = () => {
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center bg-neutral-800 text-red-500 font-black text-3xl">
-                  Z
+                  K
                 </div>
               )}
             </div>
@@ -332,7 +332,7 @@ export const ZeroCodeModal: React.FC = () => {
                 type="text"
                 value={jumpInput}
                 onChange={(e) => setJumpInput(e.target.value)}
-                placeholder="zeromusic:track:... または共有URL"
+                placeholder="kaitomusic:track:... または共有URL"
                 className="flex-1 bg-neutral-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-neutral-600 focus:outline-none focus:border-red-500"
               />
               <button

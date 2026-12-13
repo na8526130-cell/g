@@ -99,7 +99,7 @@ function pruneStaleDevices() {
 function normalizePairingCode(raw: string): string {
   const trimmed = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   if (!trimmed) return '';
-  if (/^\d{4}$/.test(trimmed)) return `ZM-${trimmed}`;
+  if (/^\d{4}$/.test(trimmed)) return `KM-${trimmed}`;
   return trimmed.slice(0, 16);
 }
 
@@ -148,7 +148,7 @@ function emitDevicesUpdate(
 }
 
 export function registerConnectAndJamRoutes(app: Express, helpers: ConnectAndJamHelpers) {
-  // === 1. Zero Connect (Remote Device Control & Handoff) ===
+  // === 1. Kaito Connect (Remote Device Control & Handoff) ===
   app.post('/api/connect/register', (req: Request, res: Response) => {
     const {
       deviceId,
@@ -171,11 +171,11 @@ export function registerConnectAndJamRoutes(app: Express, helpers: ConnectAndJam
     const prev = connectDevices.get(cleanId);
     const cleanCode =
       normalizePairingCode(pairingCode || prev?.pairingCode || '') ||
-      `ZM-${Math.floor(1000 + Math.random() * 9000)}`;
+      `KM-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const record: ConnectDeviceRecord = {
       deviceId: cleanId,
-      name: String(name || prev?.name || 'Zero Device').trim().slice(0, 48),
+      name: String(name || prev?.name || 'Kaito Device').trim().slice(0, 48),
       deviceType:
         deviceType === 'mobile' || deviceType === 'tablet' || deviceType === 'pc'
           ? deviceType

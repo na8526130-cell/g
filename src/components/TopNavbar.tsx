@@ -9,7 +9,6 @@ import {
   User,
   Bell,
   ShieldCheck,
-  MessageSquare,
   Radio,
   FileText,
   Trophy,
@@ -51,8 +50,6 @@ export const TopNavbar: React.FC = () => {
     onlineCount,
     isAdmin,
     setAdminModalOpen,
-    setDmModalOpen,
-    dmUiVisible,
     openFreemakeModal,
     setNotificationDrawerOpen,
     unreadNotificationCount,
@@ -201,7 +198,7 @@ export const TopNavbar: React.FC = () => {
           </div>
           <div className="flex flex-col">
             <span className="text-sm sm:text-lg font-black tracking-tight text-white leading-tight">
-              zero<span className="text-red-500 font-black">-music</span>
+              kaito<span className="text-red-500 font-black">-music</span>
             </span>
           </div>
         </button>
@@ -384,15 +381,6 @@ export const TopNavbar: React.FC = () => {
           <Wrench className="w-3.5 h-3.5 text-red-400" />
           <span>ツール</span>
         </button>
-        {dmUiVisible && (
-        <button
-          type="button"
-          onClick={() => setDmModalOpen(true)}
-          className="text-neutral-400 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          DMチャット
-        </button>
-        )}
       </nav>
       )}
 
@@ -562,19 +550,6 @@ export const TopNavbar: React.FC = () => {
           <span>共同作成</span>
         </button>
         </>
-        )}
-
-        {/* Direct Messages Quick Button */}
-        {dmUiVisible && (
-        <button
-          type="button"
-          onClick={() => setDmModalOpen(true)}
-          title="ユーザー間DMチャット（曲やプレイリストのプライベート交換）"
-          className="px-2 sm:px-3 py-2 bg-neutral-900/90 hover:bg-neutral-800 text-neutral-300 hover:text-white border border-neutral-800 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
-        >
-          <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
-          {isPC && <span>DM</span>}
-        </button>
         )}
 
         {/* Social Notification Bell with live unread badge */}

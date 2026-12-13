@@ -214,7 +214,7 @@ export const DjMixerModal: React.FC = () => {
   const handleExportM3u8 = () => {
     if (exportTracksList.length === 0) return;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const lines = ['#EXTM3U', '#PLAYLIST:Zero Music DJ Set'];
+    const lines = ['#EXTM3U', '#PLAYLIST:Kaito Music DJ Set'];
     exportTracksList.forEach((t) => {
       const dur = t.durationSeconds && t.durationSeconds > 0 ? Math.round(t.durationSeconds) : 210;
       const bpmTag = t.bpm ? ` [${t.bpm} BPM]` : '';
@@ -229,7 +229,7 @@ export const DjMixerModal: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `zero-music-dj-set-${new Date().toISOString().slice(0, 10)}.m3u8`;
+    a.download = `kaito-music-dj-set-${new Date().toISOString().slice(0, 10)}.m3u8`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -240,10 +240,10 @@ export const DjMixerModal: React.FC = () => {
   const handleExportCue = () => {
     if (exportTracksList.length === 0) return;
     const lines = [
-      'REM GENRE "Zero Music DJ Mix"',
+      'REM GENRE "Kaito Music DJ Mix"',
       `REM DATE ${new Date().getFullYear()}`,
-      'TITLE "Zero Music DJ Mix Session"',
-      'PERFORMER "Zero Music"',
+      'TITLE "Kaito Music DJ Mix Session"',
+      'PERFORMER "Kaito Music"',
     ];
     let offsetSec = 0;
     exportTracksList.slice(0, 20).forEach((t, idx) => {
@@ -260,7 +260,7 @@ export const DjMixerModal: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `zero-music-dj-cue-${new Date().toISOString().slice(0, 10)}.cue`;
+    a.download = `kaito-music-dj-cue-${new Date().toISOString().slice(0, 10)}.cue`;
     document.body.appendChild(a);
     a.click();
     a.remove();

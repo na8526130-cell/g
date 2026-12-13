@@ -17,8 +17,8 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'Zero Music - 音楽ストリーミング & 同時試聴',
-          short_name: 'ZeroMusic',
+          name: 'Kaito Music - 音楽ストリーミング & 同時試聴',
+          short_name: 'KaitoMusic',
           description: 'YouTube音源・同期歌詞・イコライザー・同時聴きルーム対応の次世代音楽ストリーミング',
           theme_color: '#070708',
           background_color: '#070708',

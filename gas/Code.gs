@@ -1,5 +1,5 @@
 /**
- * Zero Music - Google Apps Script (GAS) Edition Backend
+ * Kaito Music - Google Apps Script (GAS) Edition Backend
  * Preserves 100% of API routes, features, UI, wording, and behavior from server.ts.
  */
 
@@ -14,7 +14,7 @@ function doGet(e) {
   template.initParamsJson = JSON.stringify((e && e.parameter) || {});
   return template
     .evaluate()
-    .setTitle('zero-music')
+    .setTitle('kaito-music')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1.0')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -43,7 +43,7 @@ function defaultListeningRooms() {
         id: 'GBRk_8hP47w',
         title: '怪獣の花唄',
         artist: 'Vaundy',
-        thumbnail: 'https://i.ytimg.com/vi/GBRk_8hP47w/hqdefault.jpg',
+        thumbnail: 'https://i.ytimg.com/vi/GBRk_8hP47w/maxresdefault.jpg',
         duration: '3:45',
         durationSeconds: 225
       },
@@ -70,7 +70,7 @@ function defaultListeningRooms() {
         id: 'jfKfPfyJRdk',
         title: 'lofi hip hop radio - beats to relax/study to',
         artist: 'Lofi Girl',
-        thumbnail: 'https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg',
+        thumbnail: 'https://i.ytimg.com/vi/jfKfPfyJRdk/maxresdefault.jpg',
         duration: 'Live',
         durationSeconds: 3600
       },
@@ -95,7 +95,7 @@ function defaultListeningRooms() {
         id: 'cm-l2h6GB8Q',
         title: 'メルト',
         artist: 'supercell feat. 初音ミク',
-        thumbnail: 'https://i.ytimg.com/vi/cm-l2h6GB8Q/hqdefault.jpg',
+        thumbnail: 'https://i.ytimg.com/vi/cm-l2h6GB8Q/maxresdefault.jpg',
         duration: '4:15',
         durationSeconds: 255
       },
@@ -115,16 +115,16 @@ function defaultListeningRooms() {
       name: '🎧 オールジャンル・フリーセッション',
       description: 'ジャンル問わず好きな曲を自由に流して新しい音楽と出会うオープンスペース',
       category: 'free',
-      hostUsername: 'DJ_Zero',
+      hostUsername: 'DJ_Kaito',
       currentTrack: null,
       isPlaying: false,
       positionSec: 0,
       updatedAt: now,
       participants: [
-        { username: 'DJ_Zero', joinedAt: new Date(now - 600000).toISOString(), isHost: true }
+        { username: 'DJ_Kaito', joinedAt: new Date(now - 600000).toISOString(), isHost: true }
       ],
       chatMessages: [
-        { id: 'm5', username: 'DJ_Zero', text: '誰でもおすすめ曲を流してください！', timestamp: new Date(now - 300000).toISOString(), type: 'system' }
+        { id: 'm5', username: 'DJ_Kaito', text: '誰でもおすすめ曲を流してください！', timestamp: new Date(now - 300000).toISOString(), type: 'system' }
       ]
     }
   };
@@ -154,7 +154,6 @@ function defaultState() {
     sharedPlaylists: {},
     collabPlaylists: {},
     trackComments: {},
-    directMessages: [],
     listeningRooms: defaultListeningRooms(),
     socialNotifications: [],
     moderationReports: [],
@@ -191,7 +190,6 @@ function loadState() {
       sharedPlaylists: parsed.sharedPlaylists || {},
       collabPlaylists: parsed.collabPlaylists || {},
       trackComments: parsed.trackComments || {},
-      directMessages: Array.isArray(parsed.directMessages) ? parsed.directMessages : [],
       listeningRooms: parsed.listeningRooms && Object.keys(parsed.listeningRooms).length > 0 ? parsed.listeningRooms : def.listeningRooms,
       socialNotifications: Array.isArray(parsed.socialNotifications) ? parsed.socialNotifications : [],
       moderationReports: Array.isArray(parsed.moderationReports) ? parsed.moderationReports : [],
@@ -546,12 +544,25 @@ function extractRunsText(runsObj) {
   return '';
 }
 
+function upgradeThumbUrlGas(rawUrl) {
+  var u = String(rawUrl || '').trim();
+  if (!u) return '';
+  if (/https?:\/\/(?:i\d*|img)\.ytimg\.com\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/(?:hqdefault|mqdefault|default|sddefault)\.(?:jpg|jpeg|webp)/i.test(u)) {
+    return u.replace(/\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/[^/?#]+/i, '/vi/$1/maxresdefault.jpg');
+  }
+  if (/(?:googleusercontent\.com|ggpht\.com)\//i.test(u)) {
+    if (/=w\d+-h\d+[^/?&]*/i.test(u)) return u.replace(/=w\d+-h\d+[^/?&]*/i, '=w1200-h1200-l90-rj');
+    if (/=s\d+[^/?&]*/i.test(u)) return u.replace(/=s\d+([^/?&]*)/i, '=s1200$1');
+  }
+  return u;
+}
+
 function pickBestThumb(thumbContainer) {
   var list = (thumbContainer && (thumbContainer.thumbnails || (thumbContainer.musicThumbnailRenderer && thumbContainer.musicThumbnailRenderer.thumbnail && thumbContainer.musicThumbnailRenderer.thumbnail.thumbnails))) || [];
   if (!list.length && Array.isArray(thumbContainer)) list = thumbContainer;
   if (!list.length) return '';
   var best = list[list.length - 1];
-  return (best && best.url) || (list[0] && list[0].url) || '';
+  return upgradeThumbUrlGas((best && best.url) || (list[0] && list[0].url) || '');
 }
 
 function findRenderers(node, targetKey, out) {
@@ -621,7 +632,7 @@ function parseMusicListItem(item, defaultArtist) {
     albumId: albumId || undefined,
     duration: duration,
     durationSeconds: parseDurationToSeconds(duration),
-    thumbnail: pickBestThumb(item.thumbnail) || (videoId ? 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg' : '')
+    thumbnail: pickBestThumb(item.thumbnail) || (videoId ? 'https://i.ytimg.com/vi/' + videoId + '/maxresdefault.jpg' : '')
   };
 }
 
@@ -1077,18 +1088,6 @@ function gasSocketSend(clientId, payloadJson) {
       seq = pushSocketEvent({ roomId: payload.roomId }, evSync);
       events.push(evSync);
     }
-  } else if (payload.type === 'party:chat' && payload.roomId && payload.text) {
-    var rChat = state.listeningRooms[payload.roomId];
-    if (rChat) {
-      var sText = sanitizeText(payload.text).sanitized;
-      var msg = { id: 'chat_' + Date.now(), username: payload.username || '匿名リスナー', text: sText, timestamp: new Date().toISOString(), type: 'chat' };
-      rChat.chatMessages.push(msg);
-      if (rChat.chatMessages.length > 200) rChat.chatMessages.splice(0, rChat.chatMessages.length - 200);
-      saveState(state);
-      var evChat = { type: 'party:new_chat', roomId: payload.roomId, message: msg };
-      seq = pushSocketEvent({ roomId: payload.roomId }, evChat);
-      events.push(evChat);
-    }
   } else if (payload.type === 'party:queue_add' && payload.roomId && payload.track) {
     var rQa = state.listeningRooms[payload.roomId];
     if (rQa) {
@@ -1541,7 +1540,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
           artist: normalizeArtistName(extractRunsText(v.longBylineText).split('•')[0]),
           duration: dur,
           durationSeconds: parseDurationToSeconds(dur),
-          thumbnail: pickBestThumb(v.thumbnail) || ('https://i.ytimg.com/vi/' + vId + '/hqdefault.jpg')
+          thumbnail: pickBestThumb(v.thumbnail) || ('https://i.ytimg.com/vi/' + vId + '/maxresdefault.jpg')
         };
       });
       return jsonResponse({ related: relItems });
@@ -1618,7 +1617,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
           artist: normalizeArtistName(vd.author || 'Unknown Artist'),
           duration: dSec > 0 ? Math.floor(dSec / 60) + ':' + String(dSec % 60).padStart(2, '0') : '0:00',
           durationSeconds: dSec,
-          thumbnail: 'https://i.ytimg.com/vi/' + tVid + '/hqdefault.jpg'
+          thumbnail: 'https://i.ytimg.com/vi/' + tVid + '/maxresdefault.jpg'
         }
       });
     }
@@ -1748,7 +1747,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
       var idn = String(body.identifier || '').trim().toLowerCase();
       var pw = String(body.password || '').trim();
       if (pw === ADMIN_PASSWORD) {
-        return jsonResponse({ success: true, message: '管理者としてログインしました', isAdmin: true, account: { id: 'admin_root', username: idn || 'admin', email: 'admin@zeromusic.local', role: 'admin', playlists: [] }, stats: { totalAccessCount: state.totalAccessCount, totalAccountsCount: state.accounts.length } });
+        return jsonResponse({ success: true, message: '管理者としてログインしました', isAdmin: true, account: { id: 'admin_root', username: idn || 'admin', email: 'admin@kaitomusic.local', role: 'admin', playlists: [] }, stats: { totalAccessCount: state.totalAccessCount, totalAccountsCount: state.accounts.length } });
       }
       var lAcc = state.accounts.find(function(a) { return a.username.toLowerCase() === idn || (a.email && a.email.toLowerCase() === idn); });
       if (!lAcc || lAcc.passwordHash !== hashPassword(pw)) return jsonResponse({ error: 'ユーザー名またはパスワードが正しくありません' }, 401);
@@ -1767,7 +1766,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
       return jsonResponse({ success: true, count: (body.playlists || []).length });
     }
     if (path === '/api/account/notify' && method === 'POST') {
-      var nItem = { id: 'notif_' + Date.now(), username: body.username || '', email: body.email || '', subject: body.subject || '【Zero Music】通知テスト', body: body.body || '通知テスト配信成功', type: body.type || 'test', timestamp: new Date().toISOString(), status: 'delivered' };
+      var nItem = { id: 'notif_' + Date.now(), username: body.username || '', email: body.email || '', subject: body.subject || '【Kaito Music】通知テスト', body: body.body || '通知テスト配信成功', type: body.type || 'test', timestamp: new Date().toISOString(), status: 'delivered' };
       state.notifications.unshift(nItem);
       saveState(state);
       return jsonResponse({ success: true, message: '通知を送信しました', notification: nItem });
@@ -1925,50 +1924,6 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
       }
     }
 
-    // DM
-    if (path === '/api/dm/conversations') {
-      var dmU = String(query.username || '').trim().toLowerCase();
-      var convs = state.accounts.filter(function(a) { return a.username.toLowerCase() !== dmU; }).map(function(a) {
-        var convId = [dmU, a.username.toLowerCase()].sort().join('___');
-        var msgs = state.directMessages.filter(function(m) { return m.conversationId === convId; });
-        return { convId: convId, withUser: a.username, lastMessage: msgs[msgs.length - 1] || null, unreadCount: msgs.filter(function(m) { return m.recipient.toLowerCase() === dmU && !m.read; }).length, isOnline: false };
-      });
-      return jsonResponse({ conversations: convs });
-    }
-    if (path === '/api/dm/messages') {
-      var cId = [String(query.user1 || '').toLowerCase(), String(query.user2 || '').toLowerCase()].sort().join('___');
-      return jsonResponse({ messages: state.directMessages.filter(function(m) { return m.conversationId === cId; }) });
-    }
-    if (path === '/api/dm/send' && method === 'POST') {
-      if (state.siteSettings && state.siteSettings.dmsEnabled === false) {
-        return jsonResponse({ error: '現在、管理者によりダイレクトメッセージ送信が一時停止されています' }, 403);
-      }
-      var dMsg = { id: 'dm_' + Date.now(), conversationId: [body.sender.toLowerCase(), body.recipient.toLowerCase()].sort().join('___'), sender: body.sender, recipient: body.recipient, content: sanitizeText(body.content || '').sanitized, trackCard: body.trackCard, playlistCard: body.playlistCard, timestamp: new Date().toISOString(), read: false, reactions: {} };
-      state.directMessages.push(dMsg);
-      saveState(state);
-      pushSocketEvent({ username: body.recipient }, { type: 'dm:new', message: dMsg });
-      return jsonResponse({ success: true, message: dMsg });
-    }
-    if (path === '/api/dm/react' && method === 'POST') {
-      var rMsg = state.directMessages.find(function(m) { return m.id === body.messageId; });
-      if (rMsg) {
-        if (!rMsg.reactions) rMsg.reactions = {};
-        if (!rMsg.reactions[body.emoji]) rMsg.reactions[body.emoji] = [];
-        var rIdx = rMsg.reactions[body.emoji].indexOf(body.username);
-        if (rIdx === -1) rMsg.reactions[body.emoji].push(body.username);
-        else rMsg.reactions[body.emoji].splice(rIdx, 1);
-        saveState(state);
-      }
-      return jsonResponse({ success: true, reactions: (rMsg && rMsg.reactions) || {} });
-    }
-    if (path === '/api/dm/read' && method === 'POST') {
-      state.directMessages.forEach(function(m) {
-        if (m.conversationId === body.conversationId && m.recipient.toLowerCase() === String(body.reader || '').toLowerCase()) m.read = true;
-      });
-      saveState(state);
-      return jsonResponse({ success: true });
-    }
-
     // Listening Party Rooms
     if (path === '/api/party/rooms' && method === 'GET') {
       return jsonResponse({ rooms: Object.keys(state.listeningRooms).map(function(k) { return state.listeningRooms[k]; }) });
@@ -2066,25 +2021,6 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
       else if (bIdx !== -1) { state.bannedUsers.splice(bIdx, 1); }
       saveState(state);
       return jsonResponse({ success: true, isBanned: isBanned, bannedUsers: state.bannedUsers });
-    }
-    if (path === '/api/admin/dm/all') {
-      var authErrDa = requireAdminAuthGas(reqHeaders);
-      if (authErrDa) return authErrDa;
-      var dmMap = {};
-      state.directMessages.forEach(function(m) {
-        if (!dmMap[m.conversationId]) dmMap[m.conversationId] = { conversationId: m.conversationId, participants: [m.sender, m.recipient], messages: [] };
-        dmMap[m.conversationId].messages.push(m);
-      });
-      var convArr = Object.keys(dmMap).map(function(k) { return dmMap[k]; });
-      return jsonResponse({ totalMessages: state.directMessages.length, totalConversations: convArr.length, conversations: convArr });
-    }
-    if (path.indexOf('/api/admin/dm/message/') === 0 && method === 'DELETE') {
-      var authErrDd = requireAdminAuthGas(reqHeaders);
-      if (authErrDd) return authErrDd;
-      var delId = path.replace('/api/admin/dm/message/', '');
-      state.directMessages = state.directMessages.filter(function(m) { return m.id !== delId; });
-      saveState(state);
-      return jsonResponse({ success: true });
     }
 
     return jsonResponse({ error: 'Not found: ' + path }, 404);

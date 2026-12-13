@@ -296,7 +296,7 @@ export function registerAiPlaylistRoutes(app: Express, getInnertube: () => Promi
                 const thumb =
                   item?.thumbnails?.[0]?.url ||
                   item?.thumbnail?.contents?.[0]?.url ||
-                  `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+                  `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
                 return {
                   id,
                   title: cleanSongTitle(title) || title,
@@ -327,7 +327,7 @@ export function registerAiPlaylistRoutes(app: Express, getInnertube: () => Promi
                 artist: artist || 'Artist',
                 duration: v?.duration?.text || '4:00',
                 durationSeconds: durSec || 240,
-                thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+                thumbnail: `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`,
                 aiReason: qItem.reason,
               };
             }
@@ -374,7 +374,7 @@ export function registerAiPlaylistRoutes(app: Express, getInnertube: () => Promi
                 duration: item?.duration?.text || '3:45',
                 durationSeconds: durSec || 225,
                 thumbnail:
-                  item?.thumbnails?.[0]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+                  item?.thumbnails?.[0]?.url || `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`,
                 aiReason: `「${plan.moodTag}」テーマに連動`,
               });
             }

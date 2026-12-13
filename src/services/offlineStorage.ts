@@ -1363,7 +1363,7 @@ export async function seedDemoOfflineTrack(): Promise<Track> {
   return saveOfflineTrack(
     wavBlob,
     'Midnight Tokyo (オフライン試聴デモ)',
-    'Zero Music Audio Lab',
+    'Kaito Music Audio Lab',
     'オフライン・パック Vol.1',
     14,
     '0:14'

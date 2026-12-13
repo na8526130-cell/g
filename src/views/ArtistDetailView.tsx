@@ -723,14 +723,14 @@ export const ArtistDetailView: React.FC = () => {
                     subtitle: header.subscribers || 'アーティスト',
                     imageUrl: header.thumbnail,
                     url: `${window.location.origin}/?artist=${encodeURIComponent(header.id)}`,
-                    codeValue: `zeromusic:artist:${header.id}`,
+                    codeValue: `kaitomusic:artist:${header.id}`,
                     artistId: header.id,
                   });
                 }}
                 className="w-full px-3 py-3.5 rounded-xl text-left text-[15px] font-semibold text-white hover:bg-white/5 flex items-center gap-4 transition-colors cursor-pointer"
               >
                 <QrCode className="w-5 h-5 text-neutral-300" />
-                <span>zero-musicコードを表示</span>
+                <span>kaito-musicコードを表示</span>
               </button>
             </div>
           </div>

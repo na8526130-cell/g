@@ -65,7 +65,7 @@ export const ToolsHubView: React.FC = () => {
               </span>
             </h1>
             <p className="text-xs text-neutral-400">
-              zero-music の音楽プレイヤーを残したまま、動画・音楽・ゲーム・マンガをタブで切り替えできます
+              kaito-music の音楽プレイヤーを残したまま、動画・音楽・ゲーム・マンガをタブで切り替えできます
             </p>
           </div>
         </div>

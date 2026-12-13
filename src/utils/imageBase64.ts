@@ -1,3 +1,8 @@
+import {
+  getThumbnailCandidates,
+  isYouTubeMaxresUrl,
+} from './thumbnailUrl';
+
 const MAX_CLIENT_CACHE = 400;
 const base64Cache = new Map<string, string>();
 const inFlightRequests = new Map<string, Promise<string | undefined>>();
@@ -27,18 +32,76 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+function estimateBase64Bytes(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return dataUrl.length;
+  return Math.floor(((dataUrl.length - commaIdx - 1) * 3) / 4);
+}
+
+function isLikelyYouTubePlaceholder(url: string, dataUrl: string): boolean {
+  // YouTube returns a 120x90 ~1.1KB gray placeholder for missing maxresdefault
+  if (isYouTubeMaxresUrl(url) && estimateBase64Bytes(dataUrl) < 2200) {
+    return true;
+  }
+  return false;
+}
+
 export function getCachedBase64Image(rawSrc?: string): string | undefined {
   if (!rawSrc) return undefined;
   if (rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')) {
     return rawSrc;
   }
+  const candidates = getThumbnailCandidates(rawSrc);
+  const keysToCheck = [rawSrc, ...candidates];
   if (typeof window !== 'undefined') {
     const gasAssets = (window as any).__GAS_LOCAL_ASSETS__;
-    if (gasAssets && gasAssets[rawSrc]) {
-      return gasAssets[rawSrc];
+    if (gasAssets) {
+      for (const k of keysToCheck) {
+        if (gasAssets[k]) return gasAssets[k];
+      }
     }
   }
-  return base64Cache.get(rawSrc);
+  for (const k of keysToCheck) {
+    const hit = base64Cache.get(k);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+async function fetchSingleCandidateBase64(targetCandidate: string): Promise<string | undefined> {
+  const isLocal =
+    targetCandidate.startsWith('/') ||
+    targetCandidate.startsWith('./') ||
+    (typeof window !== 'undefined' && targetCandidate.startsWith(window.location.origin));
+
+  if (isLocal && !targetCandidate.startsWith('/api/proxy/image')) {
+    const res = await fetch(targetCandidate, { signal: AbortSignal.timeout(5000) });
+    if (res.ok) {
+      const blob = await res.blob();
+      return await blobToDataUrl(blob);
+    }
+  }
+
+  const targetUrl = targetCandidate.startsWith('/api/proxy/image')
+    ? targetCandidate.includes('format=base64')
+      ? targetCandidate
+      : `${targetCandidate}${targetCandidate.includes('?') ? '&' : '?'}format=base64`
+    : `/api/proxy/image?url=${encodeURIComponent(targetCandidate)}&format=base64`;
+
+  const proxyRes = await fetch(targetUrl, { signal: AbortSignal.timeout(6000) });
+  if (!proxyRes.ok) return undefined;
+
+  const contentType = proxyRes.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const data = await proxyRes.json();
+    if (typeof data?.base64 === 'string' && data.base64.startsWith('data:')) {
+      return data.base64;
+    }
+    return undefined;
+  }
+
+  const blob = await proxyRes.blob();
+  return await blobToDataUrl(blob);
 }
 
 export async function toBase64Image(rawSrc?: string): Promise<string | undefined> {
@@ -50,17 +113,10 @@ export async function toBase64Image(rawSrc?: string): Promise<string | undefined
     return trimmed;
   }
 
-  if (typeof window !== 'undefined') {
-    const gasAssets = (window as any).__GAS_LOCAL_ASSETS__;
-    if (gasAssets && gasAssets[trimmed]) {
-      setCache(trimmed, gasAssets[trimmed]);
-      return gasAssets[trimmed];
-    }
-  }
-
-  const cached = base64Cache.get(trimmed);
-  if (cached) {
-    return cached;
+  const cachedHit = getCachedBase64Image(trimmed);
+  if (cachedHit) {
+    setCache(trimmed, cachedHit);
+    return cachedHit;
   }
 
   const existingPromise = inFlightRequests.get(trimmed);
@@ -70,43 +126,21 @@ export async function toBase64Image(rawSrc?: string): Promise<string | undefined
 
   const promise = (async (): Promise<string | undefined> => {
     try {
-      // Local or same-origin assets: fetch directly and convert Blob -> base64 data URL
-      const isLocal =
-        trimmed.startsWith('/') ||
-        trimmed.startsWith('./') ||
-        (typeof window !== 'undefined' && trimmed.startsWith(window.location.origin));
+      const candidates = getThumbnailCandidates(trimmed);
+      const list = candidates.length > 0 ? candidates : [trimmed];
 
-      if (isLocal && !trimmed.startsWith('/api/proxy/image')) {
-        const res = await fetch(trimmed, { signal: AbortSignal.timeout(5000) });
-        if (res.ok) {
-          const blob = await res.blob();
-          const dataUrl = await blobToDataUrl(blob);
-          setCache(trimmed, dataUrl);
-          return dataUrl;
-        }
-      }
-
-      // External HTTP/HTTPS URLs (or fallback): fetch Base64 via backend proxy
-      const targetUrl = trimmed.startsWith('/api/proxy/image')
-        ? trimmed.includes('format=base64')
-          ? trimmed
-          : `${trimmed}${trimmed.includes('?') ? '&' : '?'}format=base64`
-        : `/api/proxy/image?url=${encodeURIComponent(trimmed)}&format=base64`;
-
-      const proxyRes = await fetch(targetUrl, { signal: AbortSignal.timeout(5000) });
-      if (proxyRes.ok) {
-        const contentType = proxyRes.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const data = await proxyRes.json();
-          if (typeof data?.base64 === 'string' && data.base64.startsWith('data:')) {
-            setCache(trimmed, data.base64);
-            return data.base64;
+      for (const cand of list) {
+        try {
+          const dataUrl = await fetchSingleCandidateBase64(cand);
+          if (!dataUrl) continue;
+          if (isLikelyYouTubePlaceholder(cand, dataUrl) && list.length > 1) {
+            continue;
           }
-        } else {
-          const blob = await proxyRes.blob();
-          const dataUrl = await blobToDataUrl(blob);
           setCache(trimmed, dataUrl);
+          if (cand !== trimmed) setCache(cand, dataUrl);
           return dataUrl;
+        } catch {
+          // try next high-res -> fallback candidate
         }
       }
 

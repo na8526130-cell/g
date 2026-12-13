@@ -22,7 +22,6 @@ import { LibraryView } from './views/LibraryView';
 import { ListeningPartyView } from './views/ListeningPartyView';
 import { DanmakuOverlay } from './components/DanmakuOverlay';
 import { TrackCommentsModal } from './components/TrackCommentsModal';
-import { DirectMessageModal } from './components/DirectMessageModal';
 import { SocialNotificationDrawer } from './components/SocialNotificationDrawer';
 import { TermsModal } from './components/TermsModal';
 import { StoryCardGeneratorModal } from './components/StoryCardGeneratorModal';
@@ -64,9 +63,6 @@ const MainLayout: React.FC = () => {
     shareModalPayload,
     commentsModalOpen,
     setCommentsModalOpen,
-    dmModalOpen,
-    setDmModalOpen,
-    openDmWithUser,
     notificationDrawerOpen,
     setNotificationDrawerOpen,
     storyModalOpen,
@@ -243,14 +239,9 @@ const MainLayout: React.FC = () => {
         isOpen={commentsModalOpen}
         onClose={() => setCommentsModalOpen(false)}
       />
-      <DirectMessageModal
-        isOpen={dmModalOpen}
-        onClose={() => setDmModalOpen(false)}
-      />
       <SocialNotificationDrawer
         isOpen={notificationDrawerOpen}
         onClose={() => setNotificationDrawerOpen(false)}
-        onOpenDmWithUser={(user) => openDmWithUser(user)}
       />
       <TermsModal />
       <StoryCardGeneratorModal
@@ -279,7 +270,7 @@ const MainLayout: React.FC = () => {
       {/* Track Detail & Credits Modal */}
       <TrackDetailModal />
 
-      {/* Connect Device & ZeroCode & Freemake Modals */}
+      {/* Connect Device & KaitoCode & Freemake Modals */}
       <ConnectDeviceModal />
       <ZeroCodeModal />
       <FreemakeModal />

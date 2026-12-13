@@ -23,6 +23,11 @@ import {
   EQ_PRESETS,
   ABRepeatState,
 } from '../types/music';
+import {
+  getThumbnailCandidates,
+  isYouTubeMaxresUrl,
+  upgradeThumbnailUrl,
+} from '../utils/thumbnailUrl';
 
 export interface RecapStats {
   period: RecapPeriod;
@@ -103,8 +108,17 @@ import {
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { normalizeArtistName } from '../utils/artistNames';
 
-const normalizeTrack = (t: Track): Track =>
-  t?.artist ? { ...t, artist: normalizeArtistName(t.artist) || t.artist } : t;
+const normalizeTrack = (t: Track): Track => {
+  if (!t) return t;
+  const normalizedArtist = t.artist ? normalizeArtistName(t.artist) || t.artist : t.artist;
+  const upgradedThumb = t.thumbnail ? upgradeThumbnailUrl(t.thumbnail) || t.thumbnail : t.thumbnail;
+  if (normalizedArtist === t.artist && upgradedThumb === t.thumbnail) return t;
+  return {
+    ...t,
+    ...(t.artist ? { artist: normalizedArtist } : {}),
+    ...(t.thumbnail ? { thumbnail: upgradedThumb } : {}),
+  };
+};
 
 export interface UserPlaylist {
   id: string;
@@ -510,18 +524,11 @@ interface PlayerContextType {
   floatingPlayerCollapsed: boolean;
   setFloatingPlayerCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
 
-  // Social, Comments, DM, Listening Party & Notifications
+  // Social, Comments, Listening Party & Notifications
   danmakuEnabled: boolean;
   setDanmakuEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   commentsModalOpen: boolean;
   setCommentsModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  dmModalOpen: boolean;
-  setDmModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  dmUiVisible: boolean;
-  setDmUiVisible: React.Dispatch<React.SetStateAction<boolean>>;
-  toggleDmUiVisible: () => void;
-  dmTargetUser: string | null;
-  openDmWithUser: (username?: string) => void;
   freemakeModalOpen: boolean;
   setFreemakeModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   freemakeTargetTrack: Track | null;
@@ -1231,7 +1238,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     subtitle: string;
   }>({
     source: '再生中の曲',
-    subtitle: 'zero-music',
+    subtitle: 'kaito-music',
   });
 
   const [floatingLyricsOverlay, setFloatingLyricsOverlay] = useState<boolean>(() => {
@@ -1661,31 +1668,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [floatingPlayerVisible, setFloatingPlayerVisible] = useState<boolean>(true);
   const [floatingPlayerCollapsed, setFloatingPlayerCollapsed] = useState<boolean>(false);
 
-  // Social, Comments, DM, Listening Party & Notifications
+  // Social, Comments, Listening Party & Notifications
   const [danmakuEnabled, setDanmakuEnabled] = useState<boolean>(true);
   const [commentsModalOpen, setCommentsModalOpen] = useState<boolean>(false);
-  const [dmModalOpen, setDmModalOpen] = useState<boolean>(false);
-  const [dmUiVisible, setDmUiVisible] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('yt_music_dm_ui_visible_v1');
-      return saved === 'false' ? false : true;
-    } catch {
-      return true;
-    }
-  });
-  const [dmTargetUser, setDmTargetUser] = useState<string | null>(null);
   const [freemakeModalOpen, setFreemakeModalOpen] = useState<boolean>(false);
   const [freemakeTargetTrack, setFreemakeTargetTrack] = useState<Track | null>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('yt_music_dm_ui_visible_v1', String(dmUiVisible));
-    } catch {}
-    if (!dmUiVisible) {
-      setDmModalOpen(false);
-    }
-  }, [dmUiVisible]);
 
   const [toastNotification, setToastNotification] = useState<ToastNotificationPayload | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1718,18 +1706,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     []
   );
-
-  const toggleDmUiVisible = useCallback(() => {
-    const next = !dmUiVisible;
-    setDmUiVisible(next);
-    showToast(
-      next
-        ? 'DM（ダイレクトメッセージ）UIを表示しました'
-        : 'DM（ダイレクトメッセージ）UIを非表示にしました（アカウント設定からいつでも再表示できます）',
-      'info',
-      3000
-    );
-  }, [dmUiVisible, showToast]);
 
   const openFreemakeModal = useCallback((track?: Track | null) => {
     setFreemakeTargetTrack(track || null);
@@ -1774,7 +1750,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
-  // Zero Connect (Multi-device & multi-tab remote control)
+  // Kaito Connect (Multi-device & multi-tab remote control)
   const [deviceId] = useState<string>(() => {
     try {
       const existingSession = sessionStorage.getItem(STORAGE_KEYS.CONNECT_DEVICE_ID);
@@ -1809,7 +1785,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   });
 
   const setDeviceName = useCallback((name: string) => {
-    const trimmed = name.trim().slice(0, 40) || 'Zero Player';
+    const trimmed = name.trim().slice(0, 40) || 'Kaito Player';
     setDeviceNameState(trimmed);
     try {
       sessionStorage.setItem(STORAGE_KEYS.CONNECT_DEVICE_NAME, trimmed);
@@ -1821,11 +1797,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.CONNECT_PAIRING_CODE);
       if (saved && saved.trim()) return saved.trim().toUpperCase();
-      const code = `ZM-${Math.floor(1000 + Math.random() * 9000)}`;
+      const code = `KM-${Math.floor(1000 + Math.random() * 9000)}`;
       localStorage.setItem(STORAGE_KEYS.CONNECT_PAIRING_CODE, code);
       return code;
     } catch {
-      return `ZM-${Math.floor(1000 + Math.random() * 9000)}`;
+      return `KM-${Math.floor(1000 + Math.random() * 9000)}`;
     }
   });
 
@@ -1833,8 +1809,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (code: string) => {
       const trimmed = code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
       const clean =
-        (/^\d{4}$/.test(trimmed) ? `ZM-${trimmed}` : trimmed.slice(0, 16)) ||
-        `ZM-${Math.floor(1000 + Math.random() * 9000)}`;
+        (/^\d{4}$/.test(trimmed) ? `KM-${trimmed}` : trimmed.slice(0, 16)) ||
+        `KM-${Math.floor(1000 + Math.random() * 9000)}`;
       setPairingCodeState(clean);
       try {
         localStorage.setItem(STORAGE_KEYS.CONNECT_PAIRING_CODE, clean);
@@ -1866,18 +1842,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     },
     [deviceId, deviceName, pairingCode, currentUser?.username]
-  );
-
-  const openDmWithUser = useCallback(
-    (username?: string) => {
-      if (!dmUiVisible) {
-        showToast('DMのUIは現在非表示です（アカウント設定から再表示できます）', 'info', 2800);
-        return;
-      }
-      if (username) setDmTargetUser(username);
-      setDmModalOpen(true);
-    },
-    [dmUiVisible, showToast]
   );
 
   const refreshNotifications = useCallback(async () => {
@@ -2064,7 +2028,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return '';
   }, [currentLyrics, progress, currentTrack?.id, trackOffsets]);
 
-  // URL parameters handler on mount (?track=xxx, ?share_pl=xxx, ?artist=xxx, ?collab=xxx, ?connect=ZM-XXXX)
+  // URL parameters handler on mount (?track=xxx, ?share_pl=xxx, ?artist=xxx, ?collab=xxx, ?connect=KM-XXXX)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -2077,7 +2041,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     if (connectParam) {
       const norm = connectParam.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-      const cleanConnect = /^\d{4}$/.test(norm) ? `ZM-${norm}` : norm.slice(0, 16);
+      const cleanConnect = /^\d{4}$/.test(norm) ? `KM-${norm}` : norm.slice(0, 16);
       if (cleanConnect) {
         setPairingCode(cleanConnect);
         if (modeParam === 'watch' || modeParam === 'console') {
@@ -2086,7 +2050,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } else {
           setConnectModalOpen(true);
         }
-        showToast(`Zero Connect (${cleanConnect}) でペアリングしました`, 'success', 2600);
+        showToast(`Kaito Connect (${cleanConnect}) でペアリングしました`, 'success', 2600);
       }
       window.history.replaceState({}, '', window.location.pathname);
     } else if (modeParam === 'watch' || modeParam === 'console') {
@@ -2198,7 +2162,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         floatingLyricsOverlay,
         canvasEnabled,
         backgroundPlaybackEnabled,
-        dmUiVisible,
       },
     };
   }, [
@@ -2224,7 +2187,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     floatingLyricsOverlay,
     canvasEnabled,
     backgroundPlaybackEnabled,
-    dmUiVisible,
   ]);
 
   const snapshotRef = useRef<SyncedAccountLibrary>(buildLibrarySnapshot());
@@ -2349,9 +2311,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       if (typeof lib.settings.backgroundPlaybackEnabled === 'boolean') {
         setBackgroundPlaybackEnabled(lib.settings.backgroundPlaybackEnabled);
-      }
-      if (typeof lib.settings.dmUiVisible === 'boolean') {
-        setDmUiVisible(lib.settings.dmUiVisible);
       }
     }
 
@@ -3822,6 +3781,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return { src: url, type: 'image/jpeg' };
     };
 
+    let cancelled = false;
     const ytId = !currentTrack.isLocal && /^[a-zA-Z0-9_-]{11}$/.test(currentTrack.id) ? currentTrack.id : null;
     const resolvedThumb = resolveAbsUrl(currentTrack.thumbnail);
     const isYtimgThumb = Boolean(resolvedThumb?.src && /https?:\/\/(?:i\d*|img)\.ytimg\.com\//i.test(resolvedThumb.src));
@@ -3830,40 +3790,167 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const pwaFallback192 =
       typeof window !== 'undefined' ? `${window.location.origin}/pwa-192x192.png` : '/pwa-192x192.png';
 
-    const artworkList: MediaImage[] = [];
+    const buildHighResArtworkList = (primaryUrl?: string, secondaryUrl?: string): MediaImage[] => {
+      const list: MediaImage[] = [];
+      if (primaryUrl) {
+        const mime = primaryUrl.includes('.png') ? 'image/png' : 'image/jpeg';
+        list.push(
+          { src: primaryUrl, sizes: '1200x1200', type: mime },
+          { src: primaryUrl, sizes: '512x512', type: mime },
+          { src: secondaryUrl || primaryUrl, sizes: '600x600', type: mime }
+        );
+      }
+      if (ytId && (!primaryUrl || isYtimgThumb)) {
+        list.push(
+          { src: `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`, sizes: '1280x720', type: 'image/jpeg' },
+          { src: `https://i.ytimg.com/vi/${ytId}/sddefault.jpg`, sizes: '640x480', type: 'image/jpeg' },
+          { src: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }
+        );
+      }
+      if (list.length === 0 || currentTrack.isSharedOffline || currentTrack.isLocal) {
+        list.push(
+          { src: pwaFallback512, sizes: '512x512', type: 'image/png' },
+          { src: pwaFallback192, sizes: '192x192', type: 'image/png' }
+        );
+      }
+      return list;
+    };
+
+    const candidates = resolvedThumb ? getThumbnailCandidates(resolvedThumb.src) : [];
+    const hiThumb = candidates[0] || resolvedThumb?.src;
+    const isLowResCandidate = (u?: string) =>
+      Boolean(u && (/=w(?:[1-9]\d|[1-3]\d{2})-h/i.test(u) || /=s(?:[1-9]\d|[1-3]\d{2})\b/i.test(u) || /\/(?:hqdefault|mqdefault|default)\.jpg/i.test(u) || /100x100bb/i.test(u)));
+    const midThumb =
+      candidates[1] && !isLowResCandidate(candidates[1]) ? candidates[1] : hiThumb;
+
+    const applyMediaMetadata = (artwork: MediaImage[]) => {
+      if (cancelled) return;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: currentTrack.title,
+          artist: currentTrack.artist || 'Unknown Artist',
+          album: currentTrack.album || 'Kaito Music',
+          artwork,
+        });
+      } catch {
+        // ignore
+      }
+    };
+
+    // Set immediate high-res candidates synchronously (never expose low-res thumbnail URLs as 512x512 / 600x600)
     if (resolvedThumb && (!isYtimgThumb || !ytId)) {
-      artworkList.push(
-        { src: resolvedThumb.src, sizes: '600x600', type: resolvedThumb.type },
-        { src: resolvedThumb.src, sizes: '512x512', type: resolvedThumb.type },
-        { src: resolvedThumb.src, sizes: '192x192', type: resolvedThumb.type }
-      );
-    }
-    if (ytId) {
-      artworkList.push(
-        { src: `https://i.ytimg.com/vi/${ytId}/sddefault.jpg`, sizes: '640x480', type: 'image/jpeg' },
-        { src: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' },
-        { src: `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`, sizes: '320x180', type: 'image/jpeg' }
-      );
-    }
-    if (artworkList.length === 0 || currentTrack.isSharedOffline || currentTrack.isLocal) {
-      artworkList.push(
-        { src: pwaFallback512, sizes: '512x512', type: 'image/png' },
-        { src: pwaFallback192, sizes: '192x192', type: 'image/png' }
-      );
+      applyMediaMetadata(buildHighResArtworkList(hiThumb, midThumb));
+    } else {
+      applyMediaMetadata(buildHighResArtworkList());
     }
 
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: currentTrack.title,
-        artist: currentTrack.artist || 'Unknown Artist',
-        album: currentTrack.album || 'Zero Music',
-        artwork: artworkList,
+    // Verify loaded resolution in the background and upgrade if maxresdefault is missing/120x90 or image < 600px
+    const probeImage = (url: string): Promise<{ ok: boolean; width: number; height: number }> =>
+      new Promise((resolve) => {
+        if (typeof Image === 'undefined') {
+          resolve({ ok: false, width: 0, height: 0 });
+          return;
+        }
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        const timer = window.setTimeout(() => resolve({ ok: false, width: 0, height: 0 }), 5000);
+        img.onload = () => {
+          window.clearTimeout(timer);
+          const w = img.naturalWidth || 0;
+          const h = img.naturalHeight || 0;
+          if (isYouTubeMaxresUrl(url) && w > 0 && w <= 120 && h <= 90) {
+            resolve({ ok: false, width: w, height: h });
+            return;
+          }
+          resolve({ ok: w > 0, width: w, height: h });
+        };
+        img.onerror = () => {
+          window.clearTimeout(timer);
+          resolve({ ok: false, width: 0, height: 0 });
+        };
+        img.src = url;
       });
-    } catch {
-      // ignore
+
+    if (
+      typeof window !== 'undefined' &&
+      !currentTrack.isLocal &&
+      !currentTrack.isSharedOffline &&
+      navigator.onLine !== false
+    ) {
+      void (async () => {
+        const probeUrls = [
+          ...(resolvedThumb && (!isYtimgThumb || !ytId) ? candidates : []),
+          ...(ytId
+            ? [
+                `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`,
+                `https://i.ytimg.com/vi/${ytId}/sddefault.jpg`,
+                `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              ]
+            : []),
+        ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+
+        let bestLoadedUrl = '';
+        let bestLoadedWidth = 0;
+
+        for (const u of probeUrls) {
+          if (cancelled) return;
+          const res = await probeImage(u);
+          if (res.ok && res.width > bestLoadedWidth) {
+            bestLoadedUrl = u;
+            bestLoadedWidth = res.width;
+            if (res.width >= 600) break;
+          }
+        }
+
+        if (cancelled) return;
+
+        // If no candidate reached >= 600px (e.g. YouTube Art Track lacking maxresdefault/sddefault or 544px local fallback),
+        // fetch official 1400x1400 album cover via iTunes Search for razor-sharp Lock Screen artwork
+        if (bestLoadedWidth < 600 && currentTrack.title && currentTrack.artist) {
+          try {
+            const cleanT = currentTrack.title
+              .replace(/\s*[\(\[【（].*?[\)\]】）]\s*/g, ' ')
+              .trim();
+            const q = encodeURIComponent(`${cleanT || currentTrack.title} ${currentTrack.artist}`);
+            const resp = await fetch(
+              `https://itunes.apple.com/search?term=${q}&country=jp&media=music&entity=song&limit=3`
+            );
+            if (resp.ok) {
+              const data = await resp.json();
+              const hit = Array.isArray(data?.results) ? data.results[0] : null;
+              const art100 = typeof hit?.artworkUrl100 === 'string' ? hit.artworkUrl100 : '';
+              if (art100 && !cancelled) {
+                const art1400 = art100.replace(/\/\d+x\d+bb(?:-\d+)?\.(?:jpg|jpeg|png|webp)(\?.*)?$/i, '/1400x1400bb.jpg');
+                const probe1400 = await probeImage(art1400);
+                if (probe1400.ok && probe1400.width >= 800 && !cancelled) {
+                  applyMediaMetadata([
+                    { src: art1400, sizes: '1400x1400', type: 'image/jpeg' },
+                    { src: art1400, sizes: '512x512', type: 'image/jpeg' },
+                  ]);
+                  return;
+                }
+              }
+            }
+          } catch {
+            // ignore network errors
+          }
+        }
+
+        // If maxresdefault failed/120x90 and a lower candidate loaded cleanly, update metadata cleanly without the broken URL
+        if (bestLoadedUrl && bestLoadedUrl !== probeUrls[0]) {
+          applyMediaMetadata([
+            {
+              src: bestLoadedUrl,
+              sizes: bestLoadedWidth >= 1000 ? '1200x1200' : bestLoadedWidth >= 600 ? '640x480' : '480x360',
+              type: bestLoadedUrl.includes('.png') ? 'image/png' : 'image/jpeg',
+            },
+          ]);
+        }
+      })();
     }
 
     return () => {
+      cancelled = true;
       if (mediaArtworkBlobUrlRef.current) {
         try {
           URL.revokeObjectURL(mediaArtworkBlobUrlRef.current);
@@ -4147,7 +4234,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast(`音質設定: ${labels[q]}`, 'success', 2200);
   }, [showToast]);
 
-  // Zero Connect Device Registration Heartbeat & Remote Command Listener
+  // Kaito Connect Device Registration Heartbeat & Remote Command Listener
   const connectActionRefs = useRef({
     playTrack,
     pause,
@@ -4258,7 +4345,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       snap.setVolume(cmd.volume);
     } else if (cmd.action === 'playTrack' && cmd.track) {
       snap.playTrack(cmd.track, cmd.queue, {
-        source: `Zero Connect (${fromLabel}から再生)`,
+        source: `Kaito Connect (${fromLabel}から再生)`,
         subtitle: cmd.track.artist,
       });
       showToast(`${fromLabel} から「${cmd.track.title}」を再生`, 'success', 2400);
@@ -6008,13 +6095,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setDanmakuEnabled,
         commentsModalOpen,
         setCommentsModalOpen,
-        dmModalOpen,
-        setDmModalOpen,
-        dmUiVisible,
-        setDmUiVisible,
-        toggleDmUiVisible,
-        dmTargetUser,
-        openDmWithUser,
         freemakeModalOpen,
         setFreemakeModalOpen,
         freemakeTargetTrack,

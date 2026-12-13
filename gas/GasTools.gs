@@ -1,5 +1,5 @@
 /**
- * Zero Music GAS - Nikoniko, SoundCloak, Choco-Abema & Embedded Tools Proxy Routes
+ * Kaito Music GAS - Nikoniko, SoundCloak, Choco-Abema & Embedded Tools Proxy Routes
  */
 
 var NICO_API_HEADERS_GAS = {

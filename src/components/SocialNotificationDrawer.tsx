@@ -8,7 +8,6 @@ import {
   Bell,
   Check,
   Heart,
-  MessageSquare,
   Radio,
   UserPlus,
   Disc3,
@@ -21,9 +20,8 @@ import {
 export const SocialNotificationDrawer: React.FC<{
   isOpen: boolean;
   onClose: () => void;
-  onOpenDmWithUser?: (username: string) => void;
-}> = ({ isOpen, onClose, onOpenDmWithUser }) => {
-  const { currentUser, dmUiVisible } = usePlayer();
+}> = ({ isOpen, onClose }) => {
+  const { currentUser } = usePlayer();
   const [activeTab, setActiveTab] = useState<'notifications' | 'feed'>('notifications');
   const [notifications, setNotifications] = useState<SocialNotification[]>([]);
   const [feed, setFeed] = useState<ActivityFeedItem[]>([]);
@@ -138,17 +136,11 @@ export const SocialNotificationDrawer: React.FC<{
                   </button>
                 </div>
                 {notifications
-                  .filter((n) => dmUiVisible || n.type !== 'dm')
+                  .filter((n) => (n.type as string) !== 'dm')
                   .map((n) => (
                   <div
                     key={n.id}
-                    onClick={() => {
-                      if (n.type === 'dm' && dmUiVisible && onOpenDmWithUser) {
-                        onClose();
-                        onOpenDmWithUser(n.sender);
-                      }
-                    }}
-                    className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
+                    className={`p-3.5 rounded-xl border transition-all ${
                       n.read
                         ? 'bg-neutral-900/40 border-neutral-800/80 text-neutral-300'
                         : 'bg-red-950/20 border-red-500/30 text-white shadow-sm'
@@ -156,9 +148,7 @@ export const SocialNotificationDrawer: React.FC<{
                   >
                     <div className="flex items-start gap-2.5">
                       <div className="mt-0.5 shrink-0">
-                        {n.type === 'dm' ? (
-                          <MessageSquare className="w-4 h-4 text-cyan-400" />
-                        ) : n.type === 'comment_like' ? (
+                        {n.type === 'comment_like' ? (
                           <Heart className="w-4 h-4 text-rose-400 fill-current" />
                         ) : n.type === 'follow' ? (
                           <UserPlus className="w-4 h-4 text-emerald-400" />

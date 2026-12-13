@@ -178,7 +178,7 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
     : activeTrack?.title || '';
 
   const shareSubtitle = isArtistMode
-    ? 'zero-musicのアーティスト'
+    ? 'kaito-musicのアーティスト'
     : effectiveTarget?.type === 'playlist'
     ? `プレイリスト · ${effectiveTarget.playlist?.tracks.length || 0}曲`
     : activeTrack?.artist || '';
@@ -310,12 +310,12 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
 
         ctx.fillStyle = '#d4d4d8';
         ctx.font = '500 32px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif';
-        ctx.fillText('zero-musicのアーティスト', 130, 902);
+        ctx.fillText('kaito-musicのアーティスト', 130, 902);
 
         drawZeroLogo(152, 1020, 24, false);
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 34px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText('zero-music', 194, 1031);
+        ctx.fillText('kaito-music', 194, 1031);
         return;
       }
 
@@ -381,7 +381,7 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
         drawZeroLogo(98, H - 96, 26, darkInk);
         ctx.fillStyle = ink;
         ctx.font = 'bold 36px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText('zero-music', 142, H - 83);
+        ctx.fillText('kaito-music', 142, H - 83);
         return;
       }
 
@@ -424,11 +424,11 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
       const sSub = shareSubtitle.length > 26 ? `${shareSubtitle.slice(0, 25)}…` : shareSubtitle;
       ctx.fillText(sSub, 130, 1005);
 
-      // zero-music badge
+      // kaito-music badge
       drawZeroLogo(156, 1118, 26, false);
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 36px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText('zero-music', 200, 1131);
+      ctx.fillText('kaito-music', 200, 1131);
     };
 
     if (!shareImage) {
@@ -469,7 +469,7 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
     try {
       const dataUrl = canvasRef.current.toDataURL('image/png');
       const a = document.createElement('a');
-      a.download = `${shareTitle.replace(/[\/\\?%*:|"<>]/g, '_')}_zeromusic_card.png`;
+      a.download = `${shareTitle.replace(/[\/\\?%*:|"<>]/g, '_')}_kaitomusic_card.png`;
       a.href = dataUrl;
       a.click();
       showToast('カードをPNG画像として保存しました', 'success', 2200);
@@ -483,17 +483,17 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
     try {
       canvasRef.current.toBlob(async (blob) => {
         if (!blob) return;
-        const file = new File([blob], 'zeromusic-card.png', { type: 'image/png' });
+        const file = new File([blob], 'kaitomusic-card.png', { type: 'image/png' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({
-            title: `${shareTitle} | zero-music`,
+            title: `${shareTitle} | kaito-music`,
             text: `${shareTitle} - ${shareSubtitle}`,
             url: shareUrl,
             files: [file],
           });
         } else if (navigator.share) {
           await navigator.share({
-            title: `${shareTitle} | zero-music`,
+            title: `${shareTitle} | kaito-music`,
             url: shareUrl,
           });
         } else {
@@ -516,7 +516,7 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
         subtitle: 'アーティスト',
         imageUrl: activeArtist.thumbnail,
         url: shareUrl,
-        codeValue: `zeromusic:artist:${activeArtist.id}`,
+        codeValue: `kaitomusic:artist:${activeArtist.id}`,
         artistId: activeArtist.id,
       });
     } else if (activeTrack) {
@@ -526,7 +526,7 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
         subtitle: activeTrack.artist,
         imageUrl: activeTrack.thumbnail,
         url: shareUrl,
-        codeValue: `zeromusic:track:${activeTrack.id}`,
+        codeValue: `kaitomusic:track:${activeTrack.id}`,
         trackId: activeTrack.id,
       });
     }
@@ -733,7 +733,7 @@ export const StoryCardGeneratorModal: React.FC<StoryCardGeneratorModalProps> = (
             <div className="w-12 h-12 rounded-full bg-[#24242b] hover:bg-[#32323c] flex items-center justify-center transition-colors">
               <QrCode className="w-5 h-5" />
             </div>
-            <span className="text-[11px] font-semibold">ZeroCode</span>
+            <span className="text-[11px] font-semibold">KaitoCode</span>
           </button>
 
           <button

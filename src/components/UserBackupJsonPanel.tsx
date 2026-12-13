@@ -210,7 +210,7 @@ export const UserBackupJsonPanel: React.FC<UserBackupJsonPanelProps> = ({ compac
                 読み込み確認: {pendingFilename}
               </p>
               <p className="text-[11px] text-neutral-400 mt-0.5">
-                {preview.sourceUsername ? `作成元: ${preview.sourceUsername}` : 'Zero Musicデータ'}
+                {preview.sourceUsername ? `作成元: ${preview.sourceUsername}` : 'Kaito Musicデータ'}
                 {preview.exportedAt
                   ? ` ・ ${new Date(preview.exportedAt).toLocaleString('ja-JP')}`
                   : ''}

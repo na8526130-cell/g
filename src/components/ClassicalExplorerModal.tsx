@@ -125,7 +125,7 @@ export const ClassicalExplorerModal: React.FC = () => {
     saveTracksAsPlaylist(
       plName,
       tracks,
-      'Zero Music Classical 専門カタログから作成'
+      'Kaito Music Classical 専門カタログから作成'
     );
     showToast(`「${plName}」をプレイリストに保存しました`, 'success', 2400);
   };
@@ -159,7 +159,7 @@ export const ClassicalExplorerModal: React.FC = () => {
                   id="classical-modal-title"
                   className="text-lg font-black text-white tracking-tight"
                 >
-                  Zero Classical 専門館
+                  Kaito Classical 専門館
                 </h2>
                 <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/35 text-[10px] font-bold text-amber-200">
                   作品番号・楽章・時代別
@@ -328,7 +328,7 @@ export const ClassicalExplorerModal: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => playTrack(tracks[0], tracks, { source: 'Zero Classical', subtitle: activeComposer?.name || ERA_TABS.find((t) => t.id === era)?.label || 'クラシック' })}
+                    onClick={() => playTrack(tracks[0], tracks, { source: 'Kaito Classical', subtitle: activeComposer?.name || ERA_TABS.find((t) => t.id === era)?.label || 'クラシック' })}
                     className="px-3.5 py-1.5 rounded-full bg-amber-500 hover:bg-amber-400 text-neutral-950 font-black text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
@@ -369,7 +369,7 @@ export const ClassicalExplorerModal: React.FC = () => {
                       key={`${track.id}-${idx}`}
                       onClick={() =>
                         playTrack(track, tracks, {
-                          source: 'Zero Classical',
+                          source: 'Kaito Classical',
                           subtitle: track.composerName || activeComposer?.name || 'クラシック',
                         })
                       }

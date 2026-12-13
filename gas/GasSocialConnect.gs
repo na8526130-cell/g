@@ -1,5 +1,5 @@
 /**
- * Zero Music GAS - Zero Connect, Collab Playlists, Blend, Realtime Polling, Site Settings & Admin/Moderation
+ * Kaito Music GAS - Kaito Connect, Collab Playlists, Blend, Realtime Polling, Site Settings & Admin/Moderation
  */
 
 var ZM_ADMIN_TOKEN_CACHE_KEY = 'ZM_ADMIN_TOKENS';
@@ -17,8 +17,7 @@ function defaultSiteSettings() {
     },
     allowNewRegistrations: true,
     sharedOfflineUploadEnabled: true,
-    commentsEnabled: true,
-    dmsEnabled: true
+    commentsEnabled: true
   };
 }
 
@@ -120,12 +119,12 @@ function getActiveAdminSessionCountGas() {
 }
 
 // ==========================================
-// Zero Connect Device Pool (CacheService)
+// Kaito Connect Device Pool (CacheService)
 // ==========================================
 function normalizePairingCodeGas(raw) {
   var trimmed = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   if (!trimmed) return '';
-  if (/^\d{4}$/.test(trimmed)) return 'ZM-' + trimmed;
+  if (/^\d{4}$/.test(trimmed)) return 'KM-' + trimmed;
   return trimmed.slice(0, 16);
 }
 
@@ -197,18 +196,18 @@ function getVisibleConnectDevicesGas(username, pairingCode) {
 // Route Dispatcher
 // ==========================================
 function dispatchSocialConnectRoute(method, path, query, body, reqHeaders) {
-  // 1. Zero Connect
+  // 1. Kaito Connect
   if (path === '/api/connect/register' && method === 'POST') {
     var cleanId = String(body.deviceId || '').trim();
     if (!cleanId) return jsonResponse({ error: 'deviceId is required' }, 400);
     var map = getConnectDevicesMapGas();
     var prev = map[cleanId] || null;
-    var cleanCode = normalizePairingCodeGas(body.pairingCode || (prev && prev.pairingCode) || '') || ('ZM-' + Math.floor(1000 + Math.random() * 9000));
+    var cleanCode = normalizePairingCodeGas(body.pairingCode || (prev && prev.pairingCode) || '') || ('KM-' + Math.floor(1000 + Math.random() * 9000));
     var devType = (body.deviceType === 'mobile' || body.deviceType === 'tablet' || body.deviceType === 'pc')
       ? body.deviceType : (prev && prev.deviceType) || 'pc';
     var rec = {
       deviceId: cleanId,
-      name: String(body.name || (prev && prev.name) || 'Zero Device').trim().slice(0, 48),
+      name: String(body.name || (prev && prev.name) || 'Kaito Device').trim().slice(0, 48),
       deviceType: devType,
       username: body.username ? String(body.username).trim() : (prev && prev.username) || undefined,
       pairingCode: cleanCode,
@@ -461,8 +460,7 @@ function dispatchSocialConnectRoute(method, path, query, body, reqHeaders) {
         },
         allowNewRegistrations: typeof body.allowNewRegistrations === 'boolean' ? body.allowNewRegistrations : curS.allowNewRegistrations,
         sharedOfflineUploadEnabled: typeof body.sharedOfflineUploadEnabled === 'boolean' ? body.sharedOfflineUploadEnabled : curS.sharedOfflineUploadEnabled,
-        commentsEnabled: typeof body.commentsEnabled === 'boolean' ? body.commentsEnabled : curS.commentsEnabled,
-        dmsEnabled: typeof body.dmsEnabled === 'boolean' ? body.dmsEnabled : curS.dmsEnabled
+        commentsEnabled: typeof body.commentsEnabled === 'boolean' ? body.commentsEnabled : curS.commentsEnabled
       };
       stSet.siteSettings = nextS;
       saveState(stSet);
@@ -551,7 +549,7 @@ function dispatchSocialConnectRoute(method, path, query, body, reqHeaders) {
       return {
         id: r.id, name: r.name, description: r.description, category: r.category,
         hostUsername: r.hostUsername, isPlaying: r.isPlaying, currentTrack: r.currentTrack || null,
-        participantCount: (r.participants || []).length, chatCount: (r.chatMessages || []).length,
+        participantCount: (r.participants || []).length,
         queueCount: (r.queue || []).length
       };
     });
@@ -564,20 +562,6 @@ function dispatchSocialConnectRoute(method, path, query, body, reqHeaders) {
       return { code: cp.code, name: cp.title, owner: cp.hostUsername, trackCount: (cp.tracks || []).length, memberCount: (cp.members || []).length, createdAt: cp.updatedAt, updatedAt: cp.updatedAt };
     }).sort(function(a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     return jsonResponse({ rooms: roomsArr, sharedPlaylists: shArr, collabPlaylists: colArr });
-  }
-
-  var mRoomClear = path.match(/^\/api\/admin\/rooms\/([^/]+)\/clear-chat$/);
-  if (mRoomClear && method === 'POST') {
-    var authErr9 = requireAdminAuthGas(reqHeaders);
-    if (authErr9) return authErr9;
-    var stRc = loadState();
-    var rcId = decodeURIComponent(mRoomClear[1]);
-    var roomRc = stRc.listeningRooms[rcId];
-    if (!roomRc) return jsonResponse({ error: 'ルームが見つかりません' }, 404);
-    roomRc.chatMessages = [{ id: 'sys_clear_' + Date.now(), username: 'System', text: '管理者によりルームのチャット履歴が消去されました', timestamp: new Date().toISOString(), type: 'system' }];
-    saveState(stRc);
-    pushSocketEvent({ all: true }, { type: 'party:chat_cleared', roomId: roomRc.id, chatMessages: roomRc.chatMessages });
-    return jsonResponse({ success: true, message: '「' + roomRc.name + '」のチャット履歴を消去しました' });
   }
 
   var mRoomDel = path.match(/^\/api\/admin\/rooms\/([^/]+)$/);
