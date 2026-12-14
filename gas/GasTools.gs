@@ -483,7 +483,7 @@ var STATIC_GH_APPS = {
 };
 var PROXY_APP_SPECS = {
   mangarw: { slug: 'mangarw', label: 'MangaRW v2', origins: ['https://mangarw.com'], hostRe: /https?:\/\/[a-z0-9.-]*mangarw\.com/gi, referer: 'https://mangarw.com', b64Img: true },
-  momonga: { slug: 'momonga', label: 'Momon-ga', origins: ['https://api-memenga.myproxy0108.workers.dev', 'https://momon-ga.myproxy0107.workers.dev'], hostRe: /https?:\/\/(?:api-memenga\.72016\.workers\.dev|api-memenga\.myproxy0108\.workers\.dev|momon-ga\.myproxy0107\.workers\.dev)/gi, referer: 'https://momon-ga.com', b64Img: true },
+  momonga: { slug: 'momonga', label: 'Momon-ga', origins: ['https://momonga-km.com'], hostRe: /https?:\/\/(?:[a-z0-9.-]*\.)?momonga-km\.com/gi, referer: 'https://momonga-km.com', b64Img: true },
   garticphone: { slug: 'garticphone', label: 'Gartic Phone', origins: ['https://grt-ph0n.nemu0001.workers.dev', 'https://grt-nemu.myproxy0108.workers.dev', 'https://garticphone.com'], hostRe: /https?:\/\/(?:grt-ph0n\.nemu0001\.workers\.dev|grt-nemu\.myproxy0108\.workers\.dev|grt\.72016\.workers\.dev|garticphone\.com)/gi }
 };
 
@@ -659,12 +659,13 @@ function dispatchToolsRoute(method, path, query, body, rawBodyStr, reqHeaders) {
         return binaryResponse(mr.getBlob().getBytes(), mr.getBlob().getContentType() || 'image/jpeg', mr.getResponseCode());
       } catch (e) { return jsonResponse({ error: e.message }, 400); }
     }
+    var qsP = Object.keys(query).filter(function(k) { return k !== 'mirror' && k !== '_v'; }).map(function(k) { return encodeURIComponent(k) + '=' + encodeURIComponent(query[k]); }).join('&');
     for (var o = 0; o < spec.origins.length; o++) {
       try {
         var safeO = assertSafePublicHttpUrl(spec.origins[o]);
         var optP = { method: method.toLowerCase(), headers: { 'User-Agent': GAS_BROWSER_UA, Accept: '*/*', Referer: (spec.referer || safeO.origin) + '/' }, muteHttpExceptions: true };
         if (method !== 'GET' && method !== 'HEAD' && rawBodyStr) optP.payload = decodeGasBodyBytes(rawBodyStr);
-        var pr = UrlFetchApp.fetch(safeO.origin + '/' + tail, optP);
+        var pr = UrlFetchApp.fetch(safeO.origin + '/' + tail + (qsP ? '?' + qsP : ''), optP);
         if ((pr.getResponseCode() === 403 || pr.getResponseCode() === 503) && spec.origins.length > 1) continue;
         var pCt = getHeaderCI(pr.getAllHeaders(), 'content-type') || 'text/html; charset=utf-8';
         if (pCt.indexOf('text/html') !== -1) {

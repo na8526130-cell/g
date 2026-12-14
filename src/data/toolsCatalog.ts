@@ -181,13 +181,9 @@ export const TOOLS_CATALOG: ToolCatalogItem[] = [
     name: 'Momon-ga',
     shortName: 'Momon-ga',
     category: 'manga',
-    subtitle: '高速マンガリーダー（ミラー切替内蔵）',
+    subtitle: '高速マンガリーダー（momonga-km.com 取得）',
     mode: 'iframe',
     mountPath: '/api/tools-app/momonga/',
-    presets: [
-      { label: 'サーバー 1', path: '/api/tools-app/momonga/?mirror=0' },
-      { label: 'サーバー 2', path: '/api/tools-app/momonga/?mirror=1' },
-    ],
     repoSlug: 'na8526130-cell/Momon-ga',
   },
 ];

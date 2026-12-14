@@ -365,12 +365,9 @@ const PROXY_APPS: ProxyAppSpec[] = [
   {
     slug: 'momonga',
     label: 'Momon-ga',
-    origins: [
-      'https://api-memenga.myproxy0108.workers.dev',
-      'https://momon-ga.myproxy0107.workers.dev',
-    ],
-    hostPattern: /https?:\/\/(?:api-memenga\.72016\.workers\.dev|api-memenga\.myproxy0108\.workers\.dev|momon-ga\.myproxy0107\.workers\.dev)/gi,
-    refererOrigin: 'https://momon-ga.com',
+    origins: ['https://momonga-km.com'],
+    hostPattern: /https?:\/\/(?:[a-z0-9.-]*\.)?momonga-km\.com/gi,
+    refererOrigin: 'https://momonga-km.com',
     isMangaBase64: true,
   },
   {
@@ -553,6 +550,7 @@ async function inlineMangaImagesAsBase64(
       if (cls) {
         const cleanedCls = cls
           .replace(/\bopacity-0\b/g, '')
+          .replace(/\blazyload\b/g, '')
           .replace(/\blazy\b/g, '')
           .trim();
         nextTag = setHtmlAttr(nextTag, 'class', cleanedCls);
@@ -667,7 +665,7 @@ function buildMangaBase64ClientSnippet(slug: string, upstreamOrigin: string, adC
               job.img.setAttribute('src', d.dataUri);
               job.img.removeAttribute('srcset');
               job.img.removeAttribute('data-b64-src');
-              job.img.classList.remove('opacity-0', 'lazy');
+              job.img.classList.remove('opacity-0', 'lazy', 'lazyload');
               var p = job.img.closest && job.img.closest('.page-container');
               if (p) p.classList.add('is-loaded');
             }
@@ -696,7 +694,7 @@ function buildMangaBase64ClientSnippet(slug: string, upstreamOrigin: string, adC
       if (cand.indexOf('/_img_b64_/') !== -1) return;
       seen.add(img);
       var absUrl = toUpstreamUrl(cand);
-      img.classList.remove('opacity-0', 'lazy');
+      img.classList.remove('opacity-0', 'lazy', 'lazyload');
       var job = { img: img, apiUrl: ENDPOINT + encodeURIComponent(absUrl) };
       if (highPriority) queue.unshift(job);
       else queue.push(job);
@@ -891,6 +889,9 @@ function registerProxyApp(app: Express, spec: ProxyAppSpec) {
           const loc = upstream.headers.get('location');
           if (loc && upstream.status >= 300 && upstream.status < 400) {
             let rewrittenLoc = loc.replace(spec.hostPattern, '');
+            if (rewrittenLoc === '') {
+              rewrittenLoc = '/';
+            }
             if (rewrittenLoc.startsWith('/')) {
               rewrittenLoc = `${mountBase}${rewrittenLoc.replace(/^\/+/, '')}`;
             }
@@ -960,15 +961,18 @@ function registerProxyApp(app: Express, spec: ProxyAppSpec) {
             return res.status(upstream.status).send(html);
           }
 
-          if (ct.includes('javascript') && spec.adCleanMode === 'mangarw') {
+          if (ct.includes('javascript')) {
             let js = await upstream.text();
-            js = js
-              .replace(/https:\/\/edgekit-2xo\.pages\.dev\/a\.js/g, 'data:text/javascript,')
-              .replace(/https:\/\/mangaraw\.co\.uk\/api\/push\/subscribe/g, `${mountBase}api/v1/noop`)
-              .replace(/(["'`])\/api\/v1/g, `$1${mountBase}api/v1`)
-              .replace(/(["'`])\/search-ajax/g, `$1${mountBase}search-ajax`)
-              .replace(/(["'`])\/view-count/g, `$1${mountBase}view-count`)
-              .replace(/(["'`])\/read\?id=/g, `$1${mountBase}read?id=`);
+            if (spec.adCleanMode === 'mangarw') {
+              js = js
+                .replace(/https:\/\/edgekit-2xo\.pages\.dev\/a\.js/g, 'data:text/javascript,')
+                .replace(/https:\/\/mangaraw\.co\.uk\/api\/push\/subscribe/g, `${mountBase}api/v1/noop`)
+                .replace(/(["'`])\/api\/v1/g, `$1${mountBase}api/v1`)
+                .replace(/(["'`])\/search-ajax/g, `$1${mountBase}search-ajax`)
+                .replace(/(["'`])\/view-count/g, `$1${mountBase}view-count`)
+                .replace(/(["'`])\/read\?id=/g, `$1${mountBase}read?id=`);
+            }
+            js = js.replace(spec.hostPattern, mountBase.replace(/\/$/, ''));
             res.setHeader('Content-Type', ct);
             return res.status(upstream.status).send(js);
           }
