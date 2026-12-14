@@ -354,18 +354,38 @@ function scApiFetchGas(pathQ) {
   return JSON.parse(r.getContentText() || '{}');
 }
 
+function rankScTranscodingsGas(transcodings) {
+  var nonDrm = (Array.isArray(transcodings) ? transcodings : []).filter(function(t) {
+    var pr = String((t && t.format && t.format.protocol) || '').toLowerCase();
+    return t && t.url && pr !== 'ctr-encrypted-hls' && pr !== 'cbc-encrypted-hls';
+  });
+  function score(t) {
+    var proto = String((t.format && t.format.protocol) || '').toLowerCase();
+    var mime = String((t.format && t.format.mime_type) || '').toLowerCase();
+    var preset = String(t.preset || '').toLowerCase();
+    if (proto === 'progressive') {
+      if (mime === 'audio/mpeg') return 100;
+      if (mime.indexOf('mp4') !== -1) return 95;
+      return 90;
+    }
+    if (proto === 'hls') {
+      if (mime === 'audio/mpegurl' || preset.indexOf('abr_') === 0) return 10;
+      if (preset.indexOf('aac_256') !== -1) return 88;
+      if (preset.indexOf('aac_160') !== -1) return 85;
+      if (mime.indexOf('mp4') !== -1 || preset.indexOf('aac_') !== -1) return 82;
+      if (mime === 'audio/mpeg') return 75;
+      if (mime.indexOf('ogg') !== -1) return 60;
+      return 40;
+    }
+    return 20;
+  }
+  return nonDrm.slice().sort(function(a, b) { return score(b) - score(a); });
+}
+
 function mapScTrackGas(raw) {
   if (!raw) return null;
   var art = String(raw.artwork_url || (raw.user && raw.user.avatar_url) || '').replace('-large.', '-t500x500.').replace('-t50x50.', '-t500x500.');
-  var trans = ((raw.media && raw.media.transcodings) || []).filter(function(t) {
-    var pr = String((t.format && t.format.protocol) || '').toLowerCase();
-    return t && t.url && pr !== 'ctr-encrypted-hls' && pr !== 'cbc-encrypted-hls';
-  });
-  trans.sort(function(a, b) {
-    var pa = String((a.format && a.format.protocol) || '');
-    var pb = String((b.format && b.format.protocol) || '');
-    return (pb === 'progressive' ? 10 : 5) - (pa === 'progressive' ? 10 : 5);
-  });
+  var trans = rankScTranscodingsGas((raw.media && raw.media.transcodings) || []);
   var chosen = trans[0] || null;
   return {
     id: String(raw.id || ''), title: String(raw.title || 'Untitled'),
@@ -385,13 +405,54 @@ function mapScTrackGas(raw) {
 function handleSoundCloakRouteGas(method, path, query, reqHeaders) {
   if (path === '/api/tools/soundcloak/discover') {
     try {
-      var d = scApiFetchGas('/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&limit=24');
-      var tracks = ((d && d.collection) || []).map(function(e) { return mapScTrackGas(e.track || e); }).filter(Boolean);
+      var tracks = [];
+      var seen = {};
+      try {
+        var dMix = scApiFetchGas('/mixed-selections?limit=8&offset=0');
+        var collections = Array.isArray(dMix && dMix.collection) ? dMix.collection : [];
+        for (var ci = 0; ci < collections.length; ci++) {
+          var pls = (collections[ci] && collections[ci].items && collections[ci].items.collection) || [];
+          for (var pi = 0; pi < pls.length; pi++) {
+            var pTracks = (pls[pi] && pls[pi].tracks) || [];
+            for (var ti = 0; ti < pTracks.length; ti++) {
+              var tr = pTracks[ti];
+              if (tr && tr.title && tr.media && tr.media.transcodings && tr.media.transcodings.length && !seen[String(tr.id)]) {
+                seen[String(tr.id)] = true;
+                var mappedMix = mapScTrackGas(tr);
+                if (mappedMix) tracks.push(mappedMix);
+              }
+            }
+            if (tracks.length >= 24) break;
+          }
+          if (tracks.length >= 24) break;
+        }
+      } catch (eMix) {}
+
+      if (!tracks.length) {
+        try {
+          var dChart = scApiFetchGas('/charts?kind=top&genre=soundcloud%3Agenres%3Aall-music&limit=24');
+          ((dChart && dChart.collection) || []).forEach(function(e) {
+            var tc = (e && e.track) || e;
+            if (tc && tc.id && tc.media && tc.media.transcodings && tc.media.transcodings.length && !seen[String(tc.id)]) {
+              seen[String(tc.id)] = true;
+              var mappedC = mapScTrackGas(tc);
+              if (mappedC) tracks.push(mappedC);
+            }
+          });
+        } catch (eChart) {}
+      }
+
       if (!tracks.length) {
         var sd = scApiFetchGas('/search/tracks?q=jpop%20electronic&limit=24&offset=0');
-        tracks = ((sd && sd.collection) || []).map(mapScTrackGas).filter(Boolean);
+        ((sd && sd.collection) || []).forEach(function(ts) {
+          if (ts && ts.id && ts.media && ts.media.transcodings && ts.media.transcodings.length && !seen[String(ts.id)]) {
+            seen[String(ts.id)] = true;
+            var mappedS = mapScTrackGas(ts);
+            if (mappedS) tracks.push(mappedS);
+          }
+        });
       }
-      return jsonResponse({ success: true, tracks: tracks });
+      return jsonResponse({ success: true, tracks: tracks.slice(0, 24) });
     } catch (e) { return jsonResponse({ success: false, error: e.message, tracks: [] }, 502); }
   }
   if (path === '/api/tools/soundcloak/search') {
@@ -422,6 +483,11 @@ function handleSoundCloakRouteGas(method, path, query, reqHeaders) {
       var sepT = safeT.href.indexOf('?') !== -1 ? '&' : '?';
       var rUrl = safeT.href + sepT + 'client_id=' + encodeURIComponent(cid) + (auth ? '&track_authorization=' + encodeURIComponent(auth) : '');
       var rr = UrlFetchApp.fetch(rUrl, { headers: { 'User-Agent': GAS_BROWSER_UA, Origin: 'https://soundcloud.com', Referer: 'https://soundcloud.com/' }, muteHttpExceptions: true });
+      if (rr.getResponseCode() === 401 || rr.getResponseCode() === 403) {
+        cid = getSoundCloudClientIdGas(true);
+        rUrl = safeT.href + sepT + 'client_id=' + encodeURIComponent(cid) + (auth ? '&track_authorization=' + encodeURIComponent(auth) : '');
+        rr = UrlFetchApp.fetch(rUrl, { headers: { 'User-Agent': GAS_BROWSER_UA, Origin: 'https://soundcloud.com', Referer: 'https://soundcloud.com/' }, muteHttpExceptions: true });
+      }
       var rj = JSON.parse(rr.getContentText() || '{}');
       var mediaUrl = rj.url || '';
       if (!mediaUrl) return jsonResponse({ success: false, error: 'ストリームを取得できませんでした' }, 404);

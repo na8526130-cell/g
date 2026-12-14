@@ -553,14 +553,24 @@ export const api = {
     featuredPlaylists?: Playlist[];
   }> {
     return withApiMemo(
-      `artist_v2:${artistId}`,
+      `artist_v3:${artistId}`,
       PERSIST_CACHE_TTL_MS,
       async () => {
         const res = await fetch(`/api/music/artist/${artistId}`);
         if (!res.ok) throw new Error('Failed to fetch artist');
         return res.json();
       },
-      { persist: true }
+      {
+        persist: true,
+        shouldPersist: (d: any) =>
+          Boolean(
+            d &&
+              d.header &&
+              ((Array.isArray(d.topSongs) && d.topSongs.length > 0) ||
+                (Array.isArray(d.albums) && d.albums.length > 0) ||
+                (Array.isArray(d.singles) && d.singles.length > 0))
+          ),
+      }
     );
   },
 
@@ -569,14 +579,17 @@ export const api = {
     tracks: (Track & { index: number })[];
   }> {
     return withApiMemo(
-      `album:${albumId}`,
+      `album_v2:${albumId}`,
       PERSIST_CACHE_TTL_MS,
       async () => {
         const res = await fetch(`/api/music/album/${albumId}`);
         if (!res.ok) throw new Error('Failed to fetch album');
         return res.json();
       },
-      { persist: true }
+      {
+        persist: true,
+        shouldPersist: (d: any) => Boolean(d && Array.isArray(d.tracks) && d.tracks.length > 0),
+      }
     );
   },
 
@@ -585,14 +598,17 @@ export const api = {
     tracks: (Track & { index: number })[];
   }> {
     return withApiMemo(
-      `playlist:${playlistId}`,
+      `playlist_v2:${playlistId}`,
       PERSIST_CACHE_TTL_MS,
       async () => {
         const res = await fetch(`/api/music/playlist/${playlistId}`);
         if (!res.ok) throw new Error('Failed to fetch playlist');
         return res.json();
       },
-      { persist: true }
+      {
+        persist: true,
+        shouldPersist: (d: any) => Boolean(d && Array.isArray(d.tracks) && d.tracks.length > 0),
+      }
     );
   },
 
