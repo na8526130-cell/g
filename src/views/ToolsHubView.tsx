@@ -16,6 +16,7 @@ import {
 } from '../data/toolsCatalog';
 import { SoundCloakTool } from '../components/tools/SoundCloakTool';
 import { NikonikoTool } from '../components/tools/NikonikoTool';
+import { KaitoTubeTool } from '../components/tools/KaitoTubeTool';
 import { EmbeddedToolFrame } from '../components/tools/EmbeddedToolFrame';
 
 export const ToolsHubView: React.FC = () => {
@@ -154,6 +155,8 @@ export const ToolsHubView: React.FC = () => {
           <SoundCloakTool />
         ) : activeTool.id === 'nikoniko' ? (
           <NikonikoTool />
+        ) : activeTool.id === 'kaitotube' ? (
+          <KaitoTubeTool />
         ) : (
           <EmbeddedToolFrame tool={activeTool} />
         )}

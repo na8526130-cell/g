@@ -823,7 +823,7 @@ export const TopNavbar: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('tools')}
-            title="ツール（内蔵サイト13種・動画/ゲーム/マンガ）"
+            title="ツール（内蔵サイト14種・動画/ゲーム/マンガ）"
             className={`px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
               activeView === 'tools'
                 ? 'bg-red-500/15 text-red-300 font-semibold'

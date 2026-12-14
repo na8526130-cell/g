@@ -3,6 +3,7 @@ export type ToolCategoryId = 'all' | 'media' | 'games' | 'manga';
 export type ToolId =
   | 'soundcloak'
   | 'nikoniko'
+  | 'kaitotube'
   | 'choco-abema'
   | 'cloudmoon-web'
   | 'cloudmoon-io'
@@ -57,6 +58,15 @@ export const TOOLS_CATALOG: ToolCatalogItem[] = [
     subtitle: '動画・生放送ライブ・弾幕コメント付きHLS再生',
     mode: 'native',
     repoSlug: 'h4534470-cell/nikoniko',
+  },
+  {
+    id: 'kaitotube',
+    name: '海斗tube',
+    shortName: '海斗tube',
+    category: 'media',
+    subtitle: 'YouTube 検索・高画質/音声再生・チャンネル・プレイリスト対応プレイヤー',
+    mode: 'native',
+    repoSlug: 'kaito-music/kaitotube',
   },
   {
     id: 'choco-abema',
