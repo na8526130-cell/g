@@ -155,7 +155,13 @@ function getSearchShelfContents(
   res: any,
   getterKey: 'songs' | 'artists' | 'albums' | 'playlists' | 'videos'
 ): any[] {
-  return res?.[getterKey]?.contents || res?.contents?.[0]?.contents || [];
+  const direct = res?.[getterKey]?.contents;
+  if (Array.isArray(direct) && direct.length > 0) return direct;
+  if (Array.isArray(res?.contents)) {
+    const nonEmpty = res.contents.find((c: any) => Array.isArray(c?.contents) && c.contents.length > 0);
+    if (nonEmpty?.contents) return nonEmpty.contents;
+  }
+  return [];
 }
 
 function extractItemArtist(item: any, fallback = ''): string {
@@ -805,7 +811,7 @@ export async function createApp(options?: {
     const query = effectiveQuery;
 
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    const cacheKey = `search_v4:${region}:${type}:${query.toLowerCase()}`;
+    const cacheKey = `search_v5:${region}:${type}:${query.toLowerCase()}`;
     const cachedSearch = !forceRefresh ? kvCache.get<any>(cacheKey) : null;
     if (cachedSearch) {
       return res.json({
@@ -862,8 +868,15 @@ export async function createApp(options?: {
           });
           if (formattedItems.length >= 25) break;
         }
-        const payload = { results: formattedItems, type: 'unofficial', region };
-        kvCache.set(cacheKey, payload, 6 * 3600);
+        const payload = {
+          results: formattedItems,
+          type: 'unofficial',
+          originalQuery: rawQuery,
+          effectiveQuery,
+          matchedAlias,
+          region,
+        };
+        if (formattedItems.length > 0) kvCache.set(cacheKey, payload, 6 * 3600);
         return res.json(payload);
       }
 
@@ -876,61 +889,77 @@ export async function createApp(options?: {
           yt.music.search(query, { type: 'video' }).catch(() => null),
         ]);
 
-        const songs = getSearchShelfContents(songRes, 'songs').slice(0, 10).map((item: any) => ({
-          type: 'song',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          artist: normalizeArtistName(item.artists?.[0]?.name || ''),
-          artistId: item.artists?.[0]?.id,
-          album: item.album?.name || '',
-          albumId: item.album?.id,
-          duration: item.duration?.text || '',
-          durationSeconds: parseDurationToSeconds(item.duration?.text || ''),
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
+        const songs = getSearchShelfContents(songRes, 'songs')
+          .filter((item: any) => Boolean(item?.id))
+          .slice(0, 10)
+          .map((item: any) => ({
+            type: 'song',
+            id: item.id,
+            title: item.title?.toString?.() || '',
+            artist: extractItemArtist(item),
+            artistId: item.artists?.[0]?.id,
+            album: item.album?.name || '',
+            albumId: item.album?.id,
+            duration: item.duration?.text || '',
+            durationSeconds: parseDurationToSeconds(item.duration?.text || ''),
+            thumbnail: getBestThumbnail(item.thumbnails || []),
+          }));
 
-        const artists = getSearchShelfContents(artistRes, 'artists').slice(0, 6).map((item: any) => ({
-          type: 'artist',
-          id: item.id,
-          name: normalizeArtistName(item.name?.toString?.() || item.title?.toString?.() || ''),
-          subscribers: item.subscribers || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
+        const artists = getSearchShelfContents(artistRes, 'artists')
+          .filter((item: any) => Boolean(item?.id))
+          .slice(0, 6)
+          .map((item: any) => ({
+            type: 'artist',
+            id: item.id,
+            name: normalizeArtistName(item.name?.toString?.() || item.title?.toString?.() || ''),
+            subscribers: item.subscribers || '',
+            thumbnail: getBestThumbnail(item.thumbnails || []),
+          }));
 
-        const albums = getSearchShelfContents(albumRes, 'albums').slice(0, 6).map((item: any) => ({
-          type: 'album',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          artist: extractItemArtist(item),
-          year: item.year || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
+        const albums = getSearchShelfContents(albumRes, 'albums')
+          .filter((item: any) => Boolean(item?.id))
+          .slice(0, 6)
+          .map((item: any) => ({
+            type: 'album',
+            id: item.id,
+            title: item.title?.toString?.() || '',
+            artist: extractItemArtist(item),
+            year: item.year || '',
+            thumbnail: getBestThumbnail(item.thumbnails || []),
+          }));
 
-        const playlists = getSearchShelfContents(playlistRes, 'playlists').slice(0, 6).map((item: any) => ({
-          type: 'playlist',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          author: normalizeArtistName(item.author?.name || item.author?.toString?.() || ''),
-          itemCount: item.item_count || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
+        const playlists = getSearchShelfContents(playlistRes, 'playlists')
+          .filter((item: any) => Boolean(item?.id))
+          .slice(0, 6)
+          .map((item: any) => ({
+            type: 'playlist',
+            id: item.id,
+            title: item.title?.toString?.() || '',
+            author: normalizeArtistName(item.author?.name || item.author?.toString?.() || ''),
+            itemCount: item.item_count || '',
+            thumbnail: getBestThumbnail(item.thumbnails || []),
+          }));
 
-        const videos = getSearchShelfContents(videoRes, 'videos').slice(0, 6).map((item: any) => ({
-          type: 'video',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          artist: extractItemArtist(item),
-          views: item.views?.text || '',
-          duration: item.duration?.text || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
+        const videos = getSearchShelfContents(videoRes, 'videos')
+          .filter((item: any) => Boolean(item?.id))
+          .slice(0, 6)
+          .map((item: any) => ({
+            type: 'video',
+            id: item.id,
+            title: item.title?.toString?.() || '',
+            artist: extractItemArtist(item),
+            views: item.views?.text || '',
+            duration: item.duration?.text || '',
+            thumbnail: getBestThumbnail(item.thumbnails || []),
+          }));
 
+        const totalAll = songs.length + artists.length + albums.length + playlists.length + videos.length;
         recordLog({
           endpoint: 'music.search',
           params: { query, type: 'all' },
           durationMs: Date.now() - startTime,
           status: 'success',
-          itemCount: songs.length + artists.length + albums.length + playlists.length + videos.length,
+          itemCount: totalAll,
         });
 
         const payload = {
@@ -939,8 +968,12 @@ export async function createApp(options?: {
           albums,
           playlists,
           videos,
+          originalQuery: rawQuery,
+          effectiveQuery,
+          matchedAlias,
+          region,
         };
-        kvCache.set(cacheKey, payload, 6 * 3600);
+        if (totalAll > 0) kvCache.set(cacheKey, payload, 6 * 3600);
         return res.json(payload);
       }
 
@@ -949,58 +982,79 @@ export async function createApp(options?: {
         ? type
         : 'song') as 'song' | 'video' | 'album' | 'artist' | 'playlist';
 
-      const searchResult = await yt.music.search(query, { type: searchType });
-      let formattedItems: any[] = [];
+      const formatFiltered = (resObj: any): any[] => {
+        if (searchType === 'song') {
+          return getSearchShelfContents(resObj, 'songs')
+            .filter((item: any) => Boolean(item?.id))
+            .map((item: any) => ({
+              type: 'song',
+              id: item.id,
+              title: item.title?.toString?.() || '',
+              artist: extractItemArtist(item),
+              artistId: item.artists?.[0]?.id,
+              album: item.album?.name || '',
+              albumId: item.album?.id,
+              duration: item.duration?.text || '',
+              durationSeconds: parseDurationToSeconds(item.duration?.text || ''),
+              thumbnail: getBestThumbnail(item.thumbnails || []),
+            }));
+        }
+        if (searchType === 'artist') {
+          return getSearchShelfContents(resObj, 'artists')
+            .filter((item: any) => Boolean(item?.id))
+            .map((item: any) => ({
+              type: 'artist',
+              id: item.id,
+              name: normalizeArtistName(item.name?.toString?.() || item.title?.toString?.() || ''),
+              subscribers: item.subscribers || '',
+              thumbnail: getBestThumbnail(item.thumbnails || []),
+            }));
+        }
+        if (searchType === 'album') {
+          return getSearchShelfContents(resObj, 'albums')
+            .filter((item: any) => Boolean(item?.id))
+            .map((item: any) => ({
+              type: 'album',
+              id: item.id,
+              title: item.title?.toString?.() || '',
+              artist: extractItemArtist(item),
+              year: item.year || '',
+              thumbnail: getBestThumbnail(item.thumbnails || []),
+            }));
+        }
+        if (searchType === 'playlist') {
+          return getSearchShelfContents(resObj, 'playlists')
+            .filter((item: any) => Boolean(item?.id))
+            .map((item: any) => ({
+              type: 'playlist',
+              id: item.id,
+              title: item.title?.toString?.() || '',
+              author: normalizeArtistName(item.author?.name || item.author?.toString?.() || ''),
+              itemCount: item.item_count || '',
+              thumbnail: getBestThumbnail(item.thumbnails || []),
+            }));
+        }
+        return getSearchShelfContents(resObj, 'videos')
+          .filter((item: any) => Boolean(item?.id))
+          .map((item: any) => ({
+            type: 'video',
+            id: item.id,
+            title: item.title?.toString?.() || '',
+            artist: extractItemArtist(item),
+            views: item.views?.text || '',
+            duration: item.duration?.text || '',
+            thumbnail: getBestThumbnail(item.thumbnails || []),
+          }));
+      };
 
-      if (searchType === 'song') {
-        formattedItems = getSearchShelfContents(searchResult, 'songs').map((item: any) => ({
-          type: 'song',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          artist: normalizeArtistName(item.artists?.[0]?.name || ''),
-          artistId: item.artists?.[0]?.id,
-          album: item.album?.name || '',
-          albumId: item.album?.id,
-          duration: item.duration?.text || '',
-          durationSeconds: parseDurationToSeconds(item.duration?.text || ''),
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
-      } else if (searchType === 'artist') {
-        formattedItems = getSearchShelfContents(searchResult, 'artists').map((item: any) => ({
-          type: 'artist',
-          id: item.id,
-          name: normalizeArtistName(item.name?.toString?.() || item.title?.toString?.() || ''),
-          subscribers: item.subscribers || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
-      } else if (searchType === 'album') {
-        formattedItems = getSearchShelfContents(searchResult, 'albums').map((item: any) => ({
-          type: 'album',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          artist: extractItemArtist(item),
-          year: item.year || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
-      } else if (searchType === 'playlist') {
-        formattedItems = getSearchShelfContents(searchResult, 'playlists').map((item: any) => ({
-          type: 'playlist',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          author: normalizeArtistName(item.author?.name || ''),
-          itemCount: item.item_count || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
-      } else if (searchType === 'video') {
-        formattedItems = getSearchShelfContents(searchResult, 'videos').map((item: any) => ({
-          type: 'video',
-          id: item.id,
-          title: item.title?.toString?.() || '',
-          artist: extractItemArtist(item),
-          views: item.views?.text || '',
-          duration: item.duration?.text || '',
-          thumbnail: getBestThumbnail(item.thumbnails || []),
-        }));
+      const searchResult = await yt.music.search(query, { type: searchType });
+      let formattedItems = formatFiltered(searchResult);
+
+      if (formattedItems.length === 0) {
+        const fallbackResult = await yt.music.search(query).catch(() => null);
+        if (fallbackResult) {
+          formattedItems = formatFiltered(fallbackResult);
+        }
       }
 
       recordLog({
@@ -1011,8 +1065,15 @@ export async function createApp(options?: {
         itemCount: formattedItems.length,
       });
 
-      const payload = { results: formattedItems, type: searchType };
-      kvCache.set(cacheKey, payload, 6 * 3600);
+      const payload = {
+        results: formattedItems,
+        type: searchType,
+        originalQuery: rawQuery,
+        effectiveQuery,
+        matchedAlias,
+        region,
+      };
+      if (formattedItems.length > 0) kvCache.set(cacheKey, payload, 6 * 3600);
       res.json(payload);
     } catch (err: any) {
       recordLog({

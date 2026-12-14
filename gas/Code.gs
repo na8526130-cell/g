@@ -357,24 +357,91 @@ function normalizeArtistName(raw) {
 }
 
 var SEARCH_ALIASES = {
-  'ヒゲダン': 'Official髭男dism', 'ひげだん': 'Official髭男dism', '髭男': 'Official髭男dism', 'higedan': 'Official髭男dism',
-  'ミセス': 'Mrs. GREEN APPLE', 'みせす': 'Mrs. GREEN APPLE', 'mga': 'Mrs. GREEN APPLE', 'mrsgreenapple': 'Mrs. GREEN APPLE',
+  'ヒゲダン': 'Official髭男dism', 'ひげだん': 'Official髭男dism', '髭男': 'Official髭男dism', 'higedan': 'Official髭男dism', 'officialhigedandism': 'Official髭男dism',
+  'ミセス': 'Mrs. GREEN APPLE', 'みせす': 'Mrs. GREEN APPLE', 'mga': 'Mrs. GREEN APPLE', 'mrs': 'Mrs. GREEN APPLE', 'mrsgreenapple': 'Mrs. GREEN APPLE',
   'バウンディ': 'Vaundy', 'ばうんでぃ': 'Vaundy', 'vaundy': 'Vaundy',
-  'ヨアソビ': 'YOASOBI', 'よあそび': 'YOASOBI', 'yoasobi': 'YOASOBI',
+  'ヨアソビ': 'YOASOBI', 'よあそび': 'YOASOBI', '夜遊び': 'YOASOBI', 'yoasobi': 'YOASOBI',
   'キングヌー': 'King Gnu', 'きんぐぬー': 'King Gnu', 'kinggnu': 'King Gnu',
-  '米津': '米津玄師', 'よねづ': '米津玄師', 'yonezu': '米津玄師',
+  '米津': '米津玄師', 'よねづ': '米津玄師', 'よねづけんし': '米津玄師', 'yonezu': '米津玄師', 'kenshiyonezu': '米津玄師',
   '藤井風': '藤井 風', 'ふじいかぜ': '藤井 風', 'fujiikaze': '藤井 風',
-  'バックナンバー': 'back number', 'バクナン': 'back number', 'backnumber': 'back number',
-  'ワンオク': 'ONE OK ROCK', 'oneokrock': 'ONE OK ROCK',
-  'バンプ': 'BUMP OF CHICKEN', 'セカオワ': 'SEKAI NO OWARI',
-  'ラッド': 'RADWIMPS', 'ずとまよ': 'ずっと真夜中でいいのに。',
-  'よるしか': 'ヨルシカ', 'リョクシャカ': '緑黄色社会',
-  'ゆうり': '優里', 'あど': 'Ado', 'あいみょん': 'あいみょん',
-  'ぷりてんだー': 'Pretender', 'さぶたいとる': 'Subtitle', 'くらいべいびー': 'Cry Baby',
-  'みっくすなっつ': 'Mixed Nuts', 'けせらせら': 'ケセラセラ', 'らいらっく': 'ライラック',
-  'かいじゅうのはなうた': '怪獣の花唄', 'すいへいせん': '水平線', 'べてるぎうす': 'ベテルギウス',
-  'どらいふらわー': 'ドライフラワー', 'はくじつ': '白日', 'あいどる': 'アイドル',
-  'よるにかける': '夜に駆ける', 'ぶりんばんばんぼん': 'Bling-Bang-Bang-Born', 'れもん': 'Lemon'
+  'バックナンバー': 'back number', 'ばっくなんばー': 'back number', 'バクナン': 'back number', 'ばくなん': 'back number', 'backnumber': 'back number',
+  'ミスチル': 'Mr.Children', 'みすちる': 'Mr.Children', 'mrchildren': 'Mr.Children',
+  'ドリカム': 'DREAMS COME TRUE', 'どりかむ': 'DREAMS COME TRUE',
+  'ワンオク': 'ONE OK ROCK', 'わんおく': 'ONE OK ROCK', 'oor': 'ONE OK ROCK', 'oneokrock': 'ONE OK ROCK',
+  'バンプ': 'BUMP OF CHICKEN', 'ばんぷ': 'BUMP OF CHICKEN', 'boc': 'BUMP OF CHICKEN', 'bumpofchicken': 'BUMP OF CHICKEN',
+  'マンウィズ': 'MAN WITH A MISSION', 'mwam': 'MAN WITH A MISSION',
+  'セカオワ': 'SEKAI NO OWARI', 'せかおわ': 'SEKAI NO OWARI', 'sekaowa': 'SEKAI NO OWARI',
+  'ウーバー': 'UVERworld', 'うーばー': 'UVERworld', 'uver': 'UVERworld',
+  'ポルノ': 'ポルノグラフィティ', 'ぽるの': 'ポルノグラフィティ',
+  'ラッド': 'RADWIMPS', 'らっど': 'RADWIMPS', 'radwimps': 'RADWIMPS',
+  'ずとまよ': 'ずっと真夜中でいいのに。', 'ずっと真夜中': 'ずっと真夜中でいいのに。', 'zutomayo': 'ずっと真夜中でいいのに。',
+  'よるしか': 'ヨルシカ', 'ヨルシカ': 'ヨルシカ', 'yorushika': 'ヨルシカ',
+  'リョクシャカ': '緑黄色社会', 'りょくしゃか': '緑黄色社会', '緑黄色': '緑黄色社会', 'ryokuoushoku': '緑黄色社会',
+  'サウシー': 'Saucy Dog', 'さうしー': 'Saucy Dog', 'saucydog': 'Saucy Dog',
+  'マカえん': 'マカロニえんぴつ', 'マカロニ': 'マカロニえんぴつ', 'まかろに': 'マカロニえんぴつ',
+  'クリーピー': 'Creepy Nuts', 'くりーぴー': 'Creepy Nuts', 'creepynuts': 'Creepy Nuts',
+  'ゆうり': '優里', 'ユウリ': '優里', 'yuuri': '優里',
+  'あど': 'Ado', 'アド': 'Ado', 'ado': 'Ado',
+  'あいみょん': 'あいみょん', 'アイミョン': 'あいみょん', 'aimyon': 'あいみょん',
+  'キタニ': 'キタニタツヤ', 'きたに': 'キタニタツヤ',
+  'サカナ': 'サカナクション', 'さかな': 'サカナクション', 'sakanaction': 'サカナクション',
+  'ブルエン': 'BLUE ENCOUNT', 'マイヘア': 'My Hair is Bad', 'スカパラ': '東京スカパラダイスオーケストラ', 'アジカン': 'ASIAN KUNG-FU GENERATION',
+  'スノ': 'Snow Man', 'すの': 'Snow Man', 'snowman': 'Snow Man', 'なにわ': 'なにわ男子', 'スノマン': 'Snow Man',
+  'スピッツ': 'スピッツ', 'すぴっつ': 'スピッツ', 'spitz': 'スピッツ',
+  'サザン': 'サザンオールスターズ', 'さざん': 'サザンオールスターズ',
+  'レミオロメン': 'レミオロメン', 'れみおろめん': 'レミオロメン', 'remioromen': 'レミオロメン',
+  'いきものがかり': 'いきものがかり', 'ikimonogakari': 'いきものがかり',
+  'こぶくろ': 'コブクロ', 'kobukuro': 'コブクロ',
+  'あらし': '嵐', 'arashi': '嵐',
+  'なとり': 'natori', 'natori': 'natori', 'いまぜ': 'imase', 'imase': 'imase',
+  'テイラー': 'Taylor Swift', 'ていらー': 'Taylor Swift',
+  'ビリー': 'Billie Eilish', 'びりー': 'Billie Eilish',
+  'ブルーノ': 'Bruno Mars', 'ぶるーの': 'Bruno Mars',
+  'あいりっと': 'ILLIT', 'にゅーじんず': 'NewJeans', 'ニュージーンズ': 'NewJeans',
+  'るせらふぃむ': 'LE SSERAFIM', 'ルセラフィム': 'LE SSERAFIM', 'えすぱ': 'aespa', 'エスパ': 'aespa',
+  'すとぷり': 'すとぷり', 'ぼかろ': 'ボーカロイド', 'ミク': '初音ミク', 'はつねみく': '初音ミク',
+  'ぷりてんだー': 'Pretender', 'プリテンダー': 'Pretender', 'pretender': 'Pretender',
+  'さぶたいとる': 'Subtitle', 'サブタイトル': 'Subtitle', 'subtitle': 'Subtitle',
+  'くらいべいびー': 'Cry Baby', 'クライベイビー': 'Cry Baby', 'crybaby': 'Cry Baby',
+  'みっくすなっつ': 'Mixed Nuts', 'ミックスナッツ': 'ミックスナッツ', 'mixednuts': 'Mixed Nuts',
+  'けせらせら': 'ケセラセラ', 'らいらっく': 'ライラック',
+  'かいじゅうのはなうた': '怪獣の花唄', 'かいじゅう': '怪獣の花唄', 'kaijunohanauta': '怪獣の花唄',
+  'すいへいせん': '水平線', 'suiheisen': '水平線', 'べてるぎうす': 'ベテルギウス',
+  'どらいふらわー': 'ドライフラワー', 'はくじつ': '白日', 'hakujitsu': '白日',
+  'あいどる': 'アイドル', 'よるにかける': '夜に駆ける', 'ぶりんばんばんぼん': 'Bling-Bang-Bang-Born',
+  'しんじだい': '新時代', 'うっせえわ': 'うっせぇわ', 'まりーごーるど': 'マリーゴールド',
+  'あぽとーしす': 'アポトーシス', 'たかねのはなこさん': '高嶺の花子さん', 'さんがつここのか': '3月9日',
+  'こなゆき': '粉雪', 'れもん': 'Lemon', 'だんすほーる': 'ダンスホール', 'そらんじ': 'Soranji', 'いんふぇるの': 'インフェルノ'
+};
+
+var ROMAJI_MAP_GAS = {
+  ltsu: 'っ', xtsu: 'っ', kya: 'きゃ', kyu: 'きゅ', kyo: 'きょ',
+  sha: 'しゃ', shi: 'し', shu: 'しゅ', sho: 'しょ', sya: 'しゃ', syu: 'しゅ', syo: 'しょ',
+  cha: 'ちゃ', chi: 'ち', chu: 'ちゅ', cho: 'ちょ', tya: 'ちゃ', tyu: 'ちゅ', tyo: 'ちょ',
+  tsu: 'つ', nya: 'にゃ', nyu: 'にゅ', nyo: 'にょ', hya: 'ひゃ', hyu: 'ひゅ', hyo: 'ひょ',
+  mya: 'みゃ', myu: 'みゅ', myo: 'みょ', rya: 'りゃ', ryu: 'りゅ', ryo: 'りょ',
+  gya: 'ぎゃ', gyu: 'ぎゅ', gyo: 'ぎょ', ja: 'じゃ', ji: 'じ', ju: 'じゅ', jo: 'じょ',
+  jya: 'じゃ', jyu: 'じゅ', jyo: 'じょ', bya: 'びゃ', byu: 'びゅ', byo: 'びょ',
+  pya: 'ぴゃ', pyu: 'ぴゅ', pyo: 'ぴょ', fa: 'ふぁ', fi: 'ふぃ', fe: 'ふぇ', fo: 'ふぉ',
+  ka: 'か', ki: 'き', ku: 'く', ke: 'け', ko: 'こ', sa: 'さ', si: 'し', su: 'す', se: 'せ', so: 'そ',
+  ta: 'た', ti: 'ち', tu: 'つ', te: 'て', to: 'と', na: 'な', ni: 'に', nu: 'ぬ', ne: 'ね', no: 'の',
+  ha: 'は', hi: 'ひ', hu: 'ふ', fu: 'ふ', he: 'へ', ho: 'ほ', ma: 'ま', mi: 'み', mu: 'む', me: 'め', mo: 'も',
+  ya: 'や', yu: 'ゆ', yo: 'よ', ra: 'ら', ri: 'り', ru: 'る', re: 'れ', ro: 'ろ',
+  wa: 'わ', wi: 'うぃ', we: 'うぇ', wo: 'を', ga: 'が', gi: 'ぎ', gu: 'ぐ', ge: 'げ', go: 'ご',
+  za: 'ざ', zi: 'じ', zu: 'ず', ze: 'ぜ', zo: 'ぞ', da: 'だ', di: 'ぢ', du: 'づ', de: 'で', do: 'ど',
+  ba: 'ば', bi: 'び', bu: 'ぶ', be: 'べ', bo: 'ぼ', pa: 'ぱ', pi: 'ぴ', pu: 'ぷ', pe: 'ぺ', po: 'ぽ',
+  va: 'ゔぁ', vi: 'ゔぃ', vu: 'ゔ', ve: 'ゔぇ', vo: 'ゔぉ', nn: 'ん',
+  a: 'あ', i: 'い', u: 'う', e: 'え', o: 'お', '-': 'ー'
+};
+
+var ENGLISH_LOOKING_WORDS_GAS = {
+  pretender: 1, subtitle: 1, cry: 1, baby: 1, mixed: 1, nuts: 1, editorial: 1, traveler: 1,
+  rejoice: 1, lemon: 1, hello: 1, laughter: 1, soranji: 1, magnetic: 1, idol: 1, hero: 1,
+  love: 1, music: 1, radio: 1, rock: 1, pop: 1, ballad: 1, song: 1, live: 1, tour: 1,
+  newjeans: 1, aespa: 1, illit: 1, vaundy: 1, yoasobi: 1, ado: 1, milet: 1, lisa: 1, aimer: 1,
+  official: 1, mrs: 1, green: 1, apple: 1, king: 1, gnu: 1, back: 1, number: 1, radwimps: 1,
+  one: 1, ok: 1, bump: 1, of: 1, chicken: 1, sekai: 1, owari: 1, uverworld: 1, taylor: 1,
+  swift: 1, billie: 1, eilish: 1, bruno: 1, mars: 1, imase: 1, natori: 1, spitz: 1
 };
 
 function normalizeFullWidth(input) {
@@ -397,6 +464,47 @@ function katakanaToHiragana(input) {
   });
 }
 
+function romajiToHiraganaGas(input) {
+  var s = String(input || '').toLowerCase();
+  if (!/^[a-z\s-]+$/.test(s)) return input;
+  var out = '';
+  var i = 0;
+  while (i < s.length) {
+    var ch = s.charAt(i);
+    if (ch === ' ') {
+      out += ' ';
+      i++;
+      continue;
+    }
+    if (i + 1 < s.length && ch === s.charAt(i + 1) && /[bcdfghjklmpqrstvwxyz]/.test(ch) && ch !== 'n') {
+      out += 'っ';
+      i++;
+      continue;
+    }
+    var matched = false;
+    var lens = [4, 3, 2, 1];
+    for (var li = 0; li < lens.length; li++) {
+      var len = lens[li];
+      var sub = s.slice(i, i + len);
+      if (ROMAJI_MAP_GAS[sub]) {
+        out += ROMAJI_MAP_GAS[sub];
+        i += len;
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+    if (ch === 'n' && (i + 1 >= s.length || !/[aiueoyn]/.test(s.charAt(i + 1)))) {
+      out += 'ん';
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 function expandSearchQuery(input) {
   var trimmed = normalizeFullWidth(input);
   if (!trimmed) return { effectiveQuery: '', originalQuery: '' };
@@ -404,14 +512,24 @@ function expandSearchQuery(input) {
   var compact = lower.replace(/\s+/g, '');
   if (SEARCH_ALIASES[lower]) return { effectiveQuery: SEARCH_ALIASES[lower], originalQuery: trimmed, matchedAlias: SEARCH_ALIASES[lower] };
   if (SEARCH_ALIASES[compact]) return { effectiveQuery: SEARCH_ALIASES[compact], originalQuery: trimmed, matchedAlias: SEARCH_ALIASES[compact] };
+  if (/^[a-z\s-]+$/i.test(trimmed)) {
+    var hira = romajiToHiraganaGas(trimmed);
+    var hiraCompact = hira.replace(/\s+/g, '');
+    if (SEARCH_ALIASES[hira]) return { effectiveQuery: SEARCH_ALIASES[hira], originalQuery: trimmed, matchedAlias: SEARCH_ALIASES[hira] };
+    if (SEARCH_ALIASES[hiraCompact]) return { effectiveQuery: SEARCH_ALIASES[hiraCompact], originalQuery: trimmed, matchedAlias: SEARCH_ALIASES[hiraCompact] };
+  }
   var tokens = trimmed.split(/\s+/);
   var replaced = false;
   var matchedAlias;
   var mapped = tokens.map(function(t) {
     var tl = t.toLowerCase();
-    var th = katakanaToHiragana(tl);
     if (SEARCH_ALIASES[tl]) { replaced = true; matchedAlias = SEARCH_ALIASES[tl]; return SEARCH_ALIASES[tl]; }
+    var th = katakanaToHiragana(tl);
     if (SEARCH_ALIASES[th]) { replaced = true; matchedAlias = SEARCH_ALIASES[th]; return SEARCH_ALIASES[th]; }
+    if (/^[a-z-]+$/i.test(t) && !ENGLISH_LOOKING_WORDS_GAS[tl]) {
+      var ch = romajiToHiraganaGas(t);
+      if (SEARCH_ALIASES[ch]) { replaced = true; matchedAlias = SEARCH_ALIASES[ch]; return SEARCH_ALIASES[ch]; }
+    }
     return t;
   });
   if (replaced) return { effectiveQuery: mapped.join(' '), originalQuery: trimmed, matchedAlias: matchedAlias };
@@ -434,13 +552,25 @@ function getSearchConversions(input) {
     add(exp.effectiveQuery, 'alias');
   }
   var lower = trimmed.toLowerCase();
-  Object.keys(SEARCH_ALIASES).forEach(function(alias) {
-    if (res.length < 4 && alias.indexOf(lower) === 0) {
+  var hiraFromRomaji = /^[a-z\s-]+$/i.test(trimmed) ? romajiToHiraganaGas(trimmed) : '';
+  var aliasKeys = Object.keys(SEARCH_ALIASES);
+  for (var ai = 0; ai < aliasKeys.length; ai++) {
+    var alias = aliasKeys[ai];
+    if (alias.indexOf(lower) === 0 || (hiraFromRomaji.length >= 2 && alias.indexOf(hiraFromRomaji) === 0)) {
       add(SEARCH_ALIASES[alias], 'alias');
+      if (res.length >= 4) break;
     }
-  });
+  }
   if (/^[\u3041-\u3096ー\s]+$/.test(trimmed)) {
     add(hiraganaToKatakana(trimmed), 'kana');
+  }
+  if (/^[a-z\s-]{2,}$/i.test(trimmed) && !ENGLISH_LOOKING_WORDS_GAS[lower]) {
+    var rh = romajiToHiraganaGas(trimmed);
+    if (rh && rh !== lower && !/[a-z]/.test(rh)) {
+      var rk = hiraganaToKatakana(rh);
+      add(rh, 'romaji');
+      if (rk !== rh) add(rk, 'romaji');
+    }
   }
   return res.slice(0, 5);
 }
@@ -487,9 +617,11 @@ function ytMusicPost(endpoint, payload) {
 function ytWebPost(endpoint, payload, gl) {
   var locale = (typeof getRegionLocaleGas === 'function') ? getRegionLocaleGas(gl) : { hl: 'ja', gl: 'JP' };
   var cfg = (typeof getYtMusicClientConfigGas === 'function') ? getYtMusicClientConfigGas(false) : { visitorData: '', apiKey: '' };
-  var hosts = ['www.youtube.com', 'youtubei.googleapis.com'];
+  var hosts = ['youtubei.googleapis.com', 'www.googleapis.com', 'www.youtube.com'];
   var lastStatus = 500;
   for (var hi = 0; hi < hosts.length; hi++) {
+    var host = hosts[hi];
+    var isGoogleApis = host.indexOf('googleapis.com') !== -1;
     var clientObj = {
       clientName: 'WEB',
       clientVersion: '2.20261208.00.00',
@@ -499,14 +631,16 @@ function ytWebPost(endpoint, payload, gl) {
     if (cfg.visitorData) clientObj.visitorData = cfg.visitorData;
     var body = Object.assign({ context: { client: clientObj } }, payload || {});
     var headers = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Accept-Language': locale.hl + ',en-US;q=0.9,en;q=0.8',
-      'Origin': 'https://www.youtube.com',
-      'Referer': 'https://www.youtube.com/',
-      'Cookie': 'SOCS=CAI'
+      'Accept-Language': locale.hl + ',en-US;q=0.9,en;q=0.8'
     };
     if (cfg.visitorData) headers['X-Goog-Visitor-Id'] = cfg.visitorData;
-    var url = 'https://' + hosts[hi] + '/youtubei/v1/' + endpoint + '?prettyPrint=false';
+    if (!isGoogleApis) {
+      headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      headers['Origin'] = 'https://www.youtube.com';
+      headers['Referer'] = 'https://www.youtube.com/';
+      headers['Cookie'] = 'SOCS=CAI';
+    }
+    var url = 'https://' + host + '/youtubei/v1/' + endpoint + '?prettyPrint=false';
     try {
       var res = UrlFetchApp.fetch(url, {
         method: 'post',
@@ -516,8 +650,10 @@ function ytWebPost(endpoint, payload, gl) {
         muteHttpExceptions: true
       });
       lastStatus = res.getResponseCode();
-      if (lastStatus >= 200 && lastStatus < 300) {
-        return JSON.parse(res.getContentText() || '{}');
+      var raw = (res.getContentText() || '').trim();
+      if (lastStatus >= 200 && lastStatus < 300 && raw.charAt(0) === '{') {
+        var parsed = JSON.parse(raw);
+        if (parsed && !parsed.error) return parsed;
       }
     } catch (e) {}
   }
@@ -585,7 +721,8 @@ function parseMusicListItem(item, defaultArtist) {
     (item.navigationEndpoint && item.navigationEndpoint.watchEndpoint && item.navigationEndpoint.watchEndpoint.videoId) ||
     (item.overlay && item.overlay.musicItemThumbnailOverlayRenderer && item.overlay.musicItemThumbnailOverlayRenderer.content && item.overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer && item.overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint && item.overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint.watchEndpoint && item.overlay.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint.watchEndpoint.videoId) || '';
   var browseId = (item.navigationEndpoint && item.navigationEndpoint.browseEndpoint && item.navigationEndpoint.browseEndpoint.browseId) ||
-    (col0Runs[0] && col0Runs[0].navigationEndpoint && col0Runs[0].navigationEndpoint.browseEndpoint && col0Runs[0].navigationEndpoint.browseEndpoint.browseId) || '';
+    (col0Runs[0] && col0Runs[0].navigationEndpoint && col0Runs[0].navigationEndpoint.browseEndpoint && col0Runs[0].navigationEndpoint.browseEndpoint.browseId) ||
+    (item.navigationEndpoint && item.navigationEndpoint.watchPlaylistEndpoint && item.navigationEndpoint.watchPlaylistEndpoint.playlistId) || '';
 
   var artist = '';
   var artistId = '';
@@ -1442,6 +1579,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
 
     // Search
     if (path === '/api/music/search') {
+      var searchT0 = Date.now();
       var rawQ = String(query.q || '').trim();
       var type = String(query.type || 'all');
       var sGl = normalizeRegionCode(query.gl);
@@ -1449,7 +1587,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
       if (!rawQ) return jsonResponse({ results: [], type: type, region: sGl });
       var expS = (query.raw === '1' || query.raw === 'true') ? { effectiveQuery: rawQ, matchedAlias: undefined } : expandSearchQuery(rawQ);
       var qEff = expS.effectiveQuery;
-      var sCacheKey = 'search_gas_v2_' + sGl + '_' + type + '_' + qEff.toLowerCase();
+      var sCacheKey = 'search_gas_v3_' + sGl + '_' + type + '_' + qEff.toLowerCase();
       var cachedS = !sForce ? kvGet(sCacheKey) : null;
       if (cachedS) return jsonResponse(Object.assign({}, cachedS, { fromCache: true, originalQuery: rawQ, effectiveQuery: qEff, matchedAlias: expS.matchedAlias, region: sGl }));
 
@@ -1472,6 +1610,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
         });
         var resUnofficial = { results: uItems, type: 'unofficial', originalQuery: rawQ, effectiveQuery: qEff, matchedAlias: expS.matchedAlias, region: sGl };
         if (uItems.length > 0) kvSet(sCacheKey, resUnofficial, 3600);
+        recordApiLog('music.search[unofficial]', { query: qEff, type: 'unofficial', region: sGl }, Date.now() - searchT0, uItems.length > 0 ? 'success' : 'empty');
         return jsonResponse(resUnofficial);
       }
 
@@ -1482,9 +1621,11 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
         var playlists = searchYouTubeMusicWithRegion(qEff, 'playlist', sGl).slice(0, 6).map(function(x) { return { type: 'playlist', id: x.id, title: x.title, author: normalizeArtistName(x.artist || ''), itemCount: x.itemCount || '', thumbnail: x.thumbnail }; });
         var videos = searchYouTubeMusicWithRegion(qEff, 'video', sGl).slice(0, 6).map(function(x) { return Object.assign({}, x, { type: 'video' }); });
         var resAll = { songs: songs, artists: artists, albums: albums, playlists: playlists, videos: videos, originalQuery: rawQ, effectiveQuery: qEff, matchedAlias: expS.matchedAlias, region: sGl };
-        if (songs.length + artists.length + albums.length + playlists.length + videos.length > 0) {
+        var totalAll = songs.length + artists.length + albums.length + playlists.length + videos.length;
+        if (totalAll > 0) {
           kvSet(sCacheKey, resAll, 3600);
         }
+        recordApiLog('music.search[all]', { query: qEff, type: 'all', region: sGl }, Date.now() - searchT0, totalAll > 0 ? 'success' : 'empty');
         return jsonResponse(resAll);
       }
       var list = searchYouTubeMusicWithRegion(qEff, type, sGl).map(function(x) {
@@ -1494,6 +1635,7 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
       });
       var resOne = { results: list, type: type, originalQuery: rawQ, effectiveQuery: qEff, matchedAlias: expS.matchedAlias, region: sGl };
       if (list.length > 0) kvSet(sCacheKey, resOne, 3600);
+      recordApiLog('music.search[' + type + ']', { query: qEff, type: type, region: sGl }, Date.now() - searchT0, list.length > 0 ? 'success' : 'empty');
       return jsonResponse(resOne);
     }
 

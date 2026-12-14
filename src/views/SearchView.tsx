@@ -414,6 +414,16 @@ export const SearchView: React.FC = () => {
             setResultsFiltered(localMatches);
           }
           setOfflineLocalMatchesBanner(true);
+        } else {
+          if (filter === 'all') {
+            setResultsAll({ songs: [], artists: [], albums: [], playlists: [], videos: [] });
+          } else {
+            setResultsFiltered([]);
+          }
+          setMatchedAlias(null);
+          setEffectiveQuery(null);
+          setResultFromCache(false);
+          showToast('検索結果の取得に失敗しました。再取得をお試しください', 'warning', 2500);
         }
         if (active) {
           setLoading(false);

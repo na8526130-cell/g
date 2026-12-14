@@ -259,7 +259,7 @@ export const api = {
     const refreshQs = forceRefresh ? '&refresh=1' : '';
     const region = gl || 'JP';
     const normQ = query.trim().toLowerCase();
-    const key = `search:${region}:${type}:${raw ? '1' : '0'}:${normQ}`;
+    const key = `search_v2:${region}:${type}:${raw ? '1' : '0'}:${normQ}`;
     return withApiMemo(
       key,
       PERSIST_CACHE_TTL_MS,
@@ -280,7 +280,8 @@ export const api = {
                 (Array.isArray(d.songs) && d.songs.length > 0) ||
                 (Array.isArray(d.artists) && d.artists.length > 0) ||
                 (Array.isArray(d.albums) && d.albums.length > 0) ||
-                (Array.isArray(d.playlists) && d.playlists.length > 0))
+                (Array.isArray(d.playlists) && d.playlists.length > 0) ||
+                (Array.isArray(d.videos) && d.videos.length > 0))
           ),
       }
     );
