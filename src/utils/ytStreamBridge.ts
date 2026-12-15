@@ -1234,11 +1234,14 @@ export async function resolveDirectYtStreams(
       return null;
     }
 
-    if (resolvedStreamCache.size >= 80) {
-      const oldest = resolvedStreamCache.keys().next().value;
-      if (oldest) resolvedStreamCache.delete(oldest);
+    const hasVerified = needVideo ? hasVerifiedVideo() : hasVerifiedAudio();
+    if (hasVerified) {
+      if (resolvedStreamCache.size >= 80) {
+        const oldest = resolvedStreamCache.keys().next().value;
+        if (oldest) resolvedStreamCache.delete(oldest);
+      }
+      resolvedStreamCache.set(videoId, resolved);
     }
-    resolvedStreamCache.set(videoId, resolved);
     return resolved;
   })();
 

@@ -137,9 +137,10 @@ function ytPlayerPostGas(endpoint, clientCfg, extraPayload, skipVisitor) {
 
 function resolveStreamGas(videoId, wantVideo, quality, maxHeight, enabledSiteSet) {
   var allowSite = function(id) { return !enabledSiteSet || enabledSiteSet[id]; };
+  var onlyYtDirect = Boolean(enabledSiteSet && enabledSiteSet['youtube-direct'] && Object.keys(enabledSiteSet).length === 1);
   var qNorm = (quality === 'low' || quality === 'normal') ? quality : 'best';
-  var ck = 'gas_stream_v3_' + videoId + '_' + (wantVideo ? 'v' + (maxHeight || 0) : qNorm);
-  if (!enabledSiteSet) {
+  var ck = 'gas_stream_v3_' + (onlyYtDirect ? 'yt_' : '') + videoId + '_' + (wantVideo ? 'v' + (maxHeight || 0) : qNorm);
+  if (!enabledSiteSet || onlyYtDirect) {
     var cached = kvGet(ck);
     if (cached && cached.url) return cached;
   }
@@ -904,7 +905,7 @@ function dispatchMediaRoute(method, path, query, body, rawBodyStr, reqHeaders) {
   if (path === '/api/music/audio-stream/capability' && method === 'GET') {
     var capCached = kvGet('audio_stream_cap_gas_v1');
     if (capCached) return jsonResponse(capCached);
-    var p = resolveStreamGas('dQw4w9WgXcQ', false, 'high', 0);
+    var p = resolveStreamGas('dQw4w9WgXcQ', false, 'high', 0, { 'youtube-direct': true });
     var cRes = p ? { available: true } : { available: false, reason: 'UNAVAILABLE' };
     kvSet('audio_stream_cap_gas_v1', cRes, p ? 600 : 180);
     return jsonResponse(cRes);
@@ -913,7 +914,7 @@ function dispatchMediaRoute(method, path, query, body, rawBodyStr, reqHeaders) {
   if (path.indexOf('/api/music/audio-stream/info/') === 0 && method === 'GET') {
     var vidInfo = path.replace('/api/music/audio-stream/info/', '').trim();
     if (!/^[a-zA-Z0-9_-]{11}$/.test(vidInfo)) return jsonResponse({ error: 'Invalid videoId' }, 400);
-    var rInfo = resolveStreamGas(vidInfo, false, String(query.quality || 'high'), 0);
+    var rInfo = resolveStreamGas(vidInfo, false, String(query.quality || 'high'), 0, { 'youtube-direct': true });
     if (!rInfo) return jsonResponse({ available: false, error: 'Direct audio stream unavailable' }, 404);
     return jsonResponse({ available: true, codec: rInfo.codec, bitrateKbps: rInfo.bitrateKbps, sampleRateHz: rInfo.sampleRateHz, mimeType: rInfo.mimeType, sourceLabel: rInfo.sourceLabel, contentLength: rInfo.contentLength });
   }
@@ -922,7 +923,7 @@ function dispatchMediaRoute(method, path, query, body, rawBodyStr, reqHeaders) {
     var vidStr = path.replace('/api/music/audio-stream/', '').trim();
     var qStr = String(query.quality || 'high').trim();
     if (!/^[a-zA-Z0-9_-]{11}$/.test(vidStr)) return jsonResponse({ error: 'Invalid videoId' }, 400);
-    var rStr = resolveStreamGas(vidStr, false, qStr, 0);
+    var rStr = resolveStreamGas(vidStr, false, qStr, 0, { 'youtube-direct': true });
     if (!rStr) return jsonResponse({ error: 'Audio stream unavailable' }, 404);
     var upHdr = Object.assign({}, rStr.headers);
     var rng = getHeaderCI(reqHeaders, 'range');

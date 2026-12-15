@@ -145,7 +145,24 @@ export const YouTubePlayer: React.FC = () => {
     idx: number;
     blobTried: boolean;
     forceRefreshed: boolean;
+    serverFallbackTried: boolean;
   } | null>(null);
+
+  const buildServerAudioFallbackCandidate = useCallback(
+    (ytId: string, qual: string): BridgeAudioTrack => ({
+      url: `/api/music/audio-stream/${encodeURIComponent(ytId)}?quality=${encodeURIComponent(qual || 'high')}`,
+      label: 'サーバー経由 (AAC)',
+      mimeType: 'audio/mp4',
+      codecLabel: 'AAC (Proxy)',
+      bitrateKbps: 128,
+      sampleRateHz: 48000,
+      contentLength: 0,
+      codecScore: 1,
+      clientKey: 'SERVER_PROXY',
+      verified: true,
+    }),
+    []
+  );
 
   // Video stream state (Normal combined vs High-Quality adaptive video+audio)
   const [videoStreamMode, setVideoStreamMode] = useState<'normal' | 'hq'>('normal');
@@ -551,8 +568,15 @@ export const YouTubePlayer: React.FC = () => {
         const currentCand = state.candidates[state.idx];
 
         // 1. If Web Audio DSP failed on a non-HLS direct URL, recover immediately via Origin:null bridge Blob
-        if (dspRequired && !state.blobTried && currentCand && !currentCand.isHls) {
-          const blobCand = pureAudioOnly[0] || (!currentCand.isHls ? currentCand : undefined);
+        if (
+          dspRequired &&
+          !state.blobTried &&
+          currentCand &&
+          !currentCand.isHls &&
+          currentCand.clientKey !== 'SERVER_PROXY'
+        ) {
+          const blobCand = pureAudioOnly.find((c) => c.clientKey !== 'SERVER_PROXY') ||
+            (!currentCand.isHls && currentCand.clientKey !== 'SERVER_PROXY' ? currentCand : undefined);
           if (blobCand && !blobCand.isHls) {
             state.blobTried = true;
             try {
@@ -587,7 +611,9 @@ export const YouTubePlayer: React.FC = () => {
 
         // 3. Try Origin:null bridge Blob on primary non-HLS direct AAC stream
         if (!state.blobTried) {
-          const blobCand = pureAudioOnly[0] || state.candidates.find((c) => !c.isHls);
+          const blobCand =
+            pureAudioOnly.find((c) => c.clientKey !== 'SERVER_PROXY') ||
+            state.candidates.find((c) => !c.isHls && c.clientKey !== 'SERVER_PROXY');
           if (blobCand && !blobCand.isHls) {
             state.blobTried = true;
             try {
@@ -611,18 +637,33 @@ export const YouTubePlayer: React.FC = () => {
             forceRefresh: true,
             needVideo: false,
           });
-          if (currentTrackRef.current?.id !== tr.id || !fresh) return false;
-          const freshCandidates = buildOrderedAudioCandidates(fresh, audioQualityRef.current);
-          if (freshCandidates.length === 0) return false;
-          audioCandidatesRef.current = {
-            trackId: tr.id,
-            targetYtId,
-            candidates: freshCandidates,
-            idx: 0,
-            blobTried: false,
-            forceRefreshed: true,
-          };
-          await playAudioCandidate(tr.id, targetYtId, freshCandidates[0], {
+          if (currentTrackRef.current?.id === tr.id && fresh) {
+            const freshCandidates = buildOrderedAudioCandidates(fresh, audioQualityRef.current);
+            if (freshCandidates.length > 0) {
+              audioCandidatesRef.current = {
+                trackId: tr.id,
+                targetYtId,
+                candidates: freshCandidates,
+                idx: 0,
+                blobTried: false,
+                forceRefreshed: true,
+                serverFallbackTried: state.serverFallbackTried,
+              };
+              await playAudioCandidate(tr.id, targetYtId, freshCandidates[0], {
+                startSec: lastKnownTimeRef.current || 0,
+                autoplay: true,
+                useBlob: false,
+              });
+              return true;
+            }
+          }
+        }
+
+        // 5. Try muxed fallback if available
+        if (nextIdx < state.candidates.length && nextIdx < 10) {
+          state.idx = nextIdx;
+          const nextCand = state.candidates[nextIdx];
+          await playAudioCandidate(tr.id, targetYtId, nextCand, {
             startSec: lastKnownTimeRef.current || 0,
             autoplay: true,
             useBlob: false,
@@ -630,11 +671,11 @@ export const YouTubePlayer: React.FC = () => {
           return true;
         }
 
-        // 5. Last resort if all pure audio-only/HLS candidates and fresh refresh failed: try muxed fallback
-        if (nextIdx < state.candidates.length && nextIdx < 10) {
-          state.idx = nextIdx;
-          const nextCand = state.candidates[nextIdx];
-          await playAudioCandidate(tr.id, targetYtId, nextCand, {
+        // 6. Final fallback: Render / GAS server audio proxy (InnerTube + Piped + Invidious)
+        if (!state.serverFallbackTried && /^[a-zA-Z0-9_-]{11}$/.test(targetYtId)) {
+          state.serverFallbackTried = true;
+          const serverCand = buildServerAudioFallbackCandidate(targetYtId, audioQualityRef.current);
+          await playAudioCandidate(tr.id, targetYtId, serverCand, {
             startSec: lastKnownTimeRef.current || 0,
             autoplay: true,
             useBlob: false,
@@ -813,16 +854,42 @@ export const YouTubePlayer: React.FC = () => {
         ? Math.max(0, audioDspEngine.getCurrentElement()?.currentTime || lastKnownTimeRef.current || 0)
         : handoffSec;
 
+      const fallbackToServerProxy = () => {
+        if (audioLoadSeqRef.current !== seq || currentTrackRef.current?.id !== currentTrack.id) return;
+        if (!/^[a-zA-Z0-9_-]{11}$/.test(targetYtId)) {
+          onErrorCbRef.current(5, '音声ストリームを取得できませんでした');
+          return;
+        }
+        const serverCand = buildServerAudioFallbackCandidate(targetYtId, audioQuality);
+        audioCandidatesRef.current = {
+          trackId: currentTrack.id,
+          targetYtId,
+          candidates: [serverCand],
+          idx: 0,
+          blobTried: true,
+          forceRefreshed: true,
+          serverFallbackTried: true,
+        };
+        playAudioCandidate(currentTrack.id, targetYtId, serverCand, {
+          startSec: sameTrackResumeSec > 0 ? sameTrackResumeSec : undefined,
+          autoplay: isPlayingRef.current || userIntendedPlayingRef.current,
+          useBlob: false,
+        }).catch(() => {
+          if (audioLoadSeqRef.current !== seq || currentTrackRef.current?.id !== currentTrack.id) return;
+          onErrorCbRef.current(5, '音声ストリームを取得できませんでした');
+        });
+      };
+
       resolveDirectYtStreams(targetYtId, { needVideo: false })
         .then((resolved) => {
           if (audioLoadSeqRef.current !== seq || currentTrackRef.current?.id !== currentTrack.id) return;
           if (!resolved || resolved.audioList.length === 0) {
-            onErrorCbRef.current(5, '音声ストリームを取得できませんでした');
+            fallbackToServerProxy();
             return;
           }
           const candidates = buildOrderedAudioCandidates(resolved, audioQuality);
           if (candidates.length === 0) {
-            onErrorCbRef.current(5, '再生可能な音声ストリームがありません');
+            fallbackToServerProxy();
             return;
           }
           audioCandidatesRef.current = {
@@ -832,6 +899,7 @@ export const YouTubePlayer: React.FC = () => {
             idx: 0,
             blobTried: false,
             forceRefreshed: false,
+            serverFallbackTried: false,
           };
           return playAudioCandidate(currentTrack.id, targetYtId, candidates[0], {
             startSec: sameTrackResumeSec > 0 ? sameTrackResumeSec : undefined,
@@ -840,8 +908,7 @@ export const YouTubePlayer: React.FC = () => {
           });
         })
         .catch(() => {
-          if (audioLoadSeqRef.current !== seq || currentTrackRef.current?.id !== currentTrack.id) return;
-          onErrorCbRef.current(5, '音声ストリームの解析に失敗しました');
+          fallbackToServerProxy();
         });
       return;
     }

@@ -1,7 +1,6 @@
 import type { Express, Request, Response } from 'express';
 import type { Innertube } from 'youtubei.js';
 import { kvCache } from './kvCache.js';
-import { resolveViaPipedPool, resolveViaInvidiousPool } from './downloadSites.js';
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -115,7 +114,12 @@ function selectFormatsByQuality(formats: any[], quality: string): any[] {
     const mime = String(f?.mimeType || f?.mime_type || '').toLowerCase();
     return mime.includes('mp4a') || mime.includes('mp4') || mime.includes('aac');
   });
-  const pool = aacOnly.length > 0 ? aacOnly : audioOnly;
+  const muxedFallback = formats.filter((f) => {
+    const url = f?.url;
+    const mime = String(f?.mimeType || f?.mime_type || '').toLowerCase();
+    return typeof url === 'string' && url.length > 0 && mime.includes('mp4');
+  });
+  const pool = aacOnly.length > 0 ? aacOnly : audioOnly.length > 0 ? audioOnly : muxedFallback;
 
   if (quality === 'low') {
     return [...pool].sort((a, b) => (Number(a.bitrate) || 0) - (Number(b.bitrate) || 0));
@@ -189,9 +193,8 @@ async function resolveAudioStreamForVideo(
   const cached = kvCache.get<ResolvedAudioStream>(cacheKey);
   if (cached) return cached;
 
-  if (kvCache.get<boolean>('audio_stream_yt_blocked')) {
-    return null;
-  }
+  const ytDirectBlocked = Boolean(kvCache.get<boolean>('audio_stream_yt_blocked'));
+  if (ytDirectBlocked) return null;
 
   const cookie = (process.env.YOUTUBE_COOKIE || '').trim();
   const poToken = (process.env.YOUTUBE_PO_TOKEN || '').trim();
@@ -331,93 +334,64 @@ async function resolveAudioStreamForVideo(
 
   let loginRequiredCount = 0;
 
-  for (const c of clients) {
-    try {
-      if (c.needsVisitor && !serverVisitorDataByClient[c.name]) {
-        await serverInnerTubePost('visitor_id', c.name, c.client, {}, cookie, c.ua, true);
-      }
-
-      const playerPayload: Record<string, any> = {
-        videoId,
-        contentCheckOk: true,
-        racyCheckOk: true,
-        ...(c.thirdParty ? { thirdParty: c.thirdParty } : {}),
-        ...(c.playbackContext ? { playbackContext: c.playbackContext } : {}),
-        ...(poToken ? { serviceIntegrityDimensions: { poToken } } : {}),
-      };
-
-      let json = await serverInnerTubePost('player', c.name, c.client, playerPayload, cookie, c.ua);
-      let status = json?.playabilityStatus?.status || 'NO_STATUS';
-
-      if (status === 'LOGIN_REQUIRED' || status === 'UNPLAYABLE') {
-        const vRes = await serverInnerTubePost('visitor_id', c.name, c.client, {}, cookie, c.ua, true);
-        if (vRes?.responseContext?.visitorData) {
-          json = await serverInnerTubePost('player', c.name, c.client, playerPayload, cookie, c.ua);
-          status = json?.playabilityStatus?.status || 'NO_STATUS';
-        }
-      }
-
-      if (status === 'LOGIN_REQUIRED') {
-        loginRequiredCount++;
-        if (loginRequiredCount >= 4) break;
-        continue;
-      }
-
-      const adaptive = Array.isArray(json?.streamingData?.adaptiveFormats)
-        ? json.streamingData.adaptiveFormats
-        : [];
-      const streamHeaders: Record<string, string> = cookie
-        ? { Cookie: cookie, 'User-Agent': c.ua }
-        : { 'User-Agent': c.ua };
-
-      const candidates = selectFormatsByQuality(adaptive, qNorm);
-      for (const fmt of candidates.slice(0, 3)) {
-        if (!fmt?.url) continue;
-        const probe = await probeAudioUrl(fmt.url, streamHeaders);
-        if (probe.ok) {
-          const mimeType = String(fmt.mimeType || probe.contentType || 'audio/mp4').split(';')[0];
-          const resolved: ResolvedAudioStream = {
-            url: fmt.url,
-            headers: streamHeaders,
-            mimeType,
-            codec: parseCodecFromMime(String(fmt.mimeType || mimeType)),
-            bitrateKbps: Math.round((Number(fmt.bitrate) || 128000) / 1000),
-            sampleRateHz: Number(fmt.audioSampleRate) || 48000,
-            contentLength: Number(fmt.contentLength) || probe.totalSize || 0,
-            sourceLabel: `YouTube Direct (${c.name})`,
-          };
-          kvCache.set(cacheKey, resolved, 20 * 60);
-          return resolved;
-        }
-      }
-    } catch {}
-  }
-
-  // Fallback to Innertube decipher only if not already bot-blocked on primary clients
-  if (loginRequiredCount < 4) {
-    try {
-    const yt = await getInnertube();
-    for (const clientKey of ['IOS', 'ANDROID', 'TV_EMBEDDED', 'WEB'] as const) {
+  if (!ytDirectBlocked) {
+    for (const c of clients) {
       try {
-        const info = await yt.getBasicInfo(videoId, { client: clientKey });
-        const adaptive = info?.streaming_data?.adaptive_formats || [];
-        const sorted = selectFormatsByQuality(adaptive, qNorm);
-        for (const fmt of sorted.slice(0, 2)) {
-          const deciphered = fmt.url || (await fmt.decipher(yt.session.player));
-          if (!deciphered) continue;
-          const headers = { 'User-Agent': BROWSER_UA };
-          const probe = await probeAudioUrl(deciphered, headers);
+        if (c.needsVisitor && !serverVisitorDataByClient[c.name]) {
+          await serverInnerTubePost('visitor_id', c.name, c.client, {}, cookie, c.ua, true);
+        }
+
+        const playerPayload: Record<string, any> = {
+          videoId,
+          contentCheckOk: true,
+          racyCheckOk: true,
+          ...(c.thirdParty ? { thirdParty: c.thirdParty } : {}),
+          ...(c.playbackContext ? { playbackContext: c.playbackContext } : {}),
+          ...(poToken ? { serviceIntegrityDimensions: { poToken } } : {}),
+        };
+
+        let json = await serverInnerTubePost('player', c.name, c.client, playerPayload, cookie, c.ua);
+        let status = json?.playabilityStatus?.status || 'NO_STATUS';
+
+        if (status === 'LOGIN_REQUIRED' || status === 'UNPLAYABLE') {
+          const vRes = await serverInnerTubePost('visitor_id', c.name, c.client, {}, cookie, c.ua, true);
+          if (vRes?.responseContext?.visitorData) {
+            json = await serverInnerTubePost('player', c.name, c.client, playerPayload, cookie, c.ua);
+            status = json?.playabilityStatus?.status || 'NO_STATUS';
+          }
+        }
+
+        if (status === 'LOGIN_REQUIRED') {
+          loginRequiredCount++;
+          if (loginRequiredCount >= 4) break;
+          continue;
+        }
+
+        const adaptive = Array.isArray(json?.streamingData?.adaptiveFormats)
+          ? json.streamingData.adaptiveFormats
+          : [];
+        const muxed = Array.isArray(json?.streamingData?.formats)
+          ? json.streamingData.formats
+          : [];
+        const streamHeaders: Record<string, string> = cookie
+          ? { Cookie: cookie, 'User-Agent': c.ua }
+          : { 'User-Agent': c.ua };
+
+        const candidates = selectFormatsByQuality([...adaptive, ...muxed], qNorm);
+        for (const fmt of candidates.slice(0, 3)) {
+          if (!fmt?.url) continue;
+          const probe = await probeAudioUrl(fmt.url, streamHeaders);
           if (probe.ok) {
-            const mimeType = String(fmt.mime_type || probe.contentType || 'audio/mp4').split(';')[0];
+            const mimeType = String(fmt.mimeType || probe.contentType || 'audio/mp4').split(';')[0];
             const resolved: ResolvedAudioStream = {
-              url: deciphered,
-              headers,
+              url: fmt.url,
+              headers: streamHeaders,
               mimeType,
-              codec: parseCodecFromMime(String(fmt.mime_type || mimeType)),
+              codec: parseCodecFromMime(String(fmt.mimeType || mimeType)),
               bitrateKbps: Math.round((Number(fmt.bitrate) || 128000) / 1000),
-              sampleRateHz: Number(fmt.audio_sample_rate) || 48000,
-              contentLength: Number(fmt.content_length) || probe.totalSize || 0,
-              sourceLabel: `InnerTube (${clientKey})`,
+              sampleRateHz: Number(fmt.audioSampleRate) || 48000,
+              contentLength: Number(fmt.contentLength) || probe.totalSize || 0,
+              sourceLabel: `YouTube Direct (${c.name})`,
             };
             kvCache.set(cacheKey, resolved, 20 * 60);
             return resolved;
@@ -425,58 +399,45 @@ async function resolveAudioStreamForVideo(
         }
       } catch {}
     }
-    } catch {}
+
+    // Fallback to Innertube decipher only if not already bot-blocked on primary clients
+    if (loginRequiredCount < 4) {
+      try {
+        const yt = await getInnertube();
+        for (const clientKey of ['IOS', 'ANDROID', 'TV_EMBEDDED', 'WEB'] as const) {
+          try {
+            const info = await yt.getBasicInfo(videoId, { client: clientKey });
+            const adaptive = info?.streaming_data?.adaptive_formats || [];
+            const sorted = selectFormatsByQuality(adaptive, qNorm);
+            for (const fmt of sorted.slice(0, 2)) {
+              const deciphered = fmt.url || (await fmt.decipher(yt.session.player));
+              if (!deciphered) continue;
+              const headers = { 'User-Agent': BROWSER_UA };
+              const probe = await probeAudioUrl(deciphered, headers);
+              if (probe.ok) {
+                const mimeType = String(fmt.mime_type || probe.contentType || 'audio/mp4').split(';')[0];
+                const resolved: ResolvedAudioStream = {
+                  url: deciphered,
+                  headers,
+                  mimeType,
+                  codec: parseCodecFromMime(String(fmt.mime_type || mimeType)),
+                  bitrateKbps: Math.round((Number(fmt.bitrate) || 128000) / 1000),
+                  sampleRateHz: Number(fmt.audio_sample_rate) || 48000,
+                  contentLength: Number(fmt.content_length) || probe.totalSize || 0,
+                  sourceLabel: `InnerTube (${clientKey})`,
+                };
+                kvCache.set(cacheKey, resolved, 20 * 60);
+                return resolved;
+              }
+            }
+          } catch {}
+        }
+      } catch {}
+    }
   }
 
-  // Fallback to Piped / Invidious pools
-  try {
-    const piped = await resolveViaPipedPool(
-      videoId,
-      false,
-      async (url, headers) => probeAudioUrl(url, headers),
-      Boolean(process.env.VERCEL)
-    );
-    if (piped?.url) {
-      const resolved: ResolvedAudioStream = {
-        url: piped.url,
-        headers: { 'User-Agent': BROWSER_UA },
-        mimeType: 'audio/mp4',
-        codec: 'AAC/Opus',
-        bitrateKbps: 160,
-        sampleRateHz: 48000,
-        contentLength: 0,
-        sourceLabel: piped.sourceLabel,
-      };
-      kvCache.set(cacheKey, resolved, 15 * 60);
-      return resolved;
-    }
-  } catch {}
-
-  try {
-    const inv = await resolveViaInvidiousPool(
-      videoId,
-      false,
-      async (url, headers) => probeAudioUrl(url, headers),
-      Boolean(process.env.VERCEL)
-    );
-    if (inv?.url) {
-      const resolved: ResolvedAudioStream = {
-        url: inv.url,
-        headers: { 'User-Agent': BROWSER_UA },
-        mimeType: 'audio/mp4',
-        codec: 'AAC/Opus',
-        bitrateKbps: 160,
-        sampleRateHz: 48000,
-        contentLength: 0,
-        sourceLabel: inv.sourceLabel,
-      };
-      kvCache.set(cacheKey, resolved, 15 * 60);
-      return resolved;
-    }
-  } catch {}
-
   if (loginRequiredCount >= 2) {
-    kvCache.set('audio_stream_yt_blocked', true, 3 * 60);
+    kvCache.set('audio_stream_yt_blocked', true, 60);
   }
 
   return null;
@@ -561,7 +522,7 @@ export function registerAudioStreamRoutes(
 
       if (!upstream.ok && upstream.status !== 206) {
         // Evict stale cache entry on 403/410
-        kvCache.delete(`audio_stream_v1_${videoId}_${quality === 'low' || quality === 'normal' ? quality : 'best'}`);
+        kvCache.delete(`audio_stream_v2_${videoId}_${quality === 'low' || quality === 'normal' ? quality : 'best'}`);
         return res.status(502).json({ error: `Upstream audio status ${upstream.status}` });
       }
 
