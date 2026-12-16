@@ -1642,3 +1642,449 @@ export async function fetchHlsBlobViaBridge(
     mimeType,
   };
 }
+
+const BRIDGE_SEARCH_PARAMS: Record<string, string> = {
+  song: 'EgWKAQIIAWoKEAMQBBAJEAoQBQ==',
+  video: 'EgWKAQIQAWoKEAMQBBAJEAoQBQ==',
+  album: 'EgWKAQIYAWoKEAMQBBAJEAoQBQ==',
+  artist: 'EgWKAQIgAWoKEAMQBBAJEAoQBQ==',
+  playlist: 'EgWKAQIoAWoKEAMQBBAJEAoQBQ==',
+};
+
+function bridgeRegionLocale(gl: string): { hl: string; gl: string } {
+  const r = String(gl || 'JP').trim().toUpperCase();
+  if (r === 'US' || r === 'GLOBAL') return { hl: 'en', gl: 'US' };
+  if (r === 'KR') return { hl: 'ko', gl: 'KR' };
+  if (r === 'GB') return { hl: 'en', gl: 'GB' };
+  return { hl: 'ja', gl: 'JP' };
+}
+
+function bridgeUpgradeThumbUrl(rawUrl: string): string {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+  if (
+    /https?:\/\/(?:i\d*|img)\.ytimg\.com\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/(?:hqdefault|mqdefault|default|sddefault)\.(?:jpg|jpeg|webp)/i.test(
+      url
+    )
+  ) {
+    return url.replace(/\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\/[^/?#]+/i, '/vi/$1/maxresdefault.jpg');
+  }
+  if (/(?:googleusercontent\.com|ggpht\.com)\//i.test(url)) {
+    if (/=w\d+-h\d+[^/?&]*/i.test(url)) {
+      return url.replace(/=w\d+-h\d+[^/?&]*/i, '=w1200-h1200-l90-rj');
+    }
+    if (/=s\d+[^/?&]*/i.test(url)) {
+      return url.replace(/=s\d+([^/?&]*)/i, '=s1200$1');
+    }
+  }
+  return url;
+}
+
+function bridgePickBestThumb(thumbObj: any): string {
+  const list =
+    thumbObj?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+    thumbObj?.thumbnails ||
+    (Array.isArray(thumbObj) ? thumbObj : []);
+  if (!Array.isArray(list) || !list.length) return '';
+  let best = list[list.length - 1];
+  let maxW = Number(best?.width || 0);
+  for (const t of list) {
+    const w = Number(t?.width || 0);
+    if (w > maxW) {
+      maxW = w;
+      best = t;
+    }
+  }
+  return bridgeUpgradeThumbUrl(best?.url || list[0]?.url || '');
+}
+
+function bridgeRunsText(node: any): string {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (typeof node.simpleText === 'string') return node.simpleText;
+  if (Array.isArray(node.runs)) return node.runs.map((r: any) => r?.text || '').join('');
+  return '';
+}
+
+function bridgeParseDurationSec(durationText: string): number {
+  if (!durationText) return 0;
+  const parts = durationText.split(':').map((p) => parseInt(p, 10));
+  if (parts.length === 2) return (parts[0] || 0) * 60 + (parts[1] || 0);
+  if (parts.length === 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
+  return 0;
+}
+
+function bridgeFindRenderers(node: any, targetKey: string, out: any[] = []): any[] {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) bridgeFindRenderers(node[i], targetKey, out);
+    return out;
+  }
+  if (node[targetKey]) out.push(node[targetKey]);
+  for (const k of Object.keys(node)) {
+    if (k !== targetKey && typeof node[k] === 'object') {
+      bridgeFindRenderers(node[k], targetKey, out);
+    }
+  }
+  return out;
+}
+
+function bridgeIsMetaBadge(txt: string): boolean {
+  return /^(曲|ビデオ|動画|アルバム|シングル|ep|アーティスト|プレイリスト|ライブ|ポッドキャスト|エピソード|ラジオ|song|songs|video|videos|album|albums|single|singles|artist|artists|playlist|playlists|podcast|episode|mix)$/i.test(
+    String(txt || '').trim()
+  );
+}
+
+interface BridgeParsedItem {
+  id: string;
+  videoId: string;
+  browseId: string;
+  title: string;
+  artist: string;
+  artistId?: string;
+  album: string;
+  albumId?: string;
+  year: string;
+  subscribers: string;
+  views: string;
+  itemCount: string;
+  duration: string;
+  durationSeconds: number;
+  thumbnail: string;
+}
+
+function bridgeParseMusicListItem(item: any): BridgeParsedItem | null {
+  if (!item) return null;
+  const flex = item.flexColumns || [];
+  const col0Runs: any[] = flex[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+  const col1Runs: any[] = flex[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+  const col2Runs: any[] = flex[2]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+  const title = col0Runs.map((r) => r?.text || '').join('').trim();
+  const videoId: string =
+    item.playlistItemData?.videoId ||
+    col0Runs[0]?.navigationEndpoint?.watchEndpoint?.videoId ||
+    item.navigationEndpoint?.watchEndpoint?.videoId ||
+    item.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+      ?.playNavigationEndpoint?.watchEndpoint?.videoId ||
+    '';
+  const browseId: string =
+    item.navigationEndpoint?.browseEndpoint?.browseId ||
+    col0Runs[0]?.navigationEndpoint?.browseEndpoint?.browseId ||
+    item.navigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
+    '';
+  const id = videoId || browseId;
+  if (!id || !title) return null;
+
+  let artist = '';
+  let artistId = '';
+  let album = '';
+  let albumId = '';
+  let duration = '';
+  let year = '';
+  let subscribers = '';
+  let views = '';
+  let itemCount = '';
+
+  for (const r of [...col1Runs, ...col2Runs]) {
+    const txt = String(r?.text || '').trim();
+    if (!txt || txt === '•' || txt === '・') continue;
+    const nb = r?.navigationEndpoint?.browseEndpoint;
+    if (nb?.browseId) {
+      if (nb.browseId.startsWith('UC') && !artistId) {
+        artist = txt;
+        artistId = nb.browseId;
+        continue;
+      }
+      if ((nb.browseId.startsWith('MPREb_') || nb.browseId.startsWith('OLAK5uy_')) && !album) {
+        album = txt;
+        albumId = nb.browseId;
+        continue;
+      }
+    }
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) { duration = txt; continue; }
+    const ym = txt.match(/^(\d{4})年?$/);
+    if (ym) { year = ym[1]; continue; }
+    if (/月間視聴者|チャンネル登録|subscribers|listeners/i.test(txt)) { subscribers = txt; continue; }
+    if (/回視聴|再生|views|plays|人が視聴中/i.test(txt)) { views = txt; continue; }
+    if (/\d+\s*(?:曲|tracks|songs|videos|本の動画)/i.test(txt)) { itemCount = txt; continue; }
+    if (!bridgeIsMetaBadge(txt) && !/^\d+$/.test(txt) && !artist) artist = txt;
+  }
+
+  if (!duration && item.fixedColumns?.[0]) {
+    duration = bridgeRunsText(item.fixedColumns[0].musicResponsiveListItemFixedColumnRenderer?.text);
+  }
+
+  return {
+    id,
+    videoId,
+    browseId,
+    title,
+    artist: artist || (browseId.startsWith('UC') ? title : ''),
+    artistId: artistId || (browseId.startsWith('UC') ? browseId : undefined),
+    album,
+    albumId: albumId || undefined,
+    year,
+    subscribers,
+    views,
+    itemCount,
+    duration,
+    durationSeconds: bridgeParseDurationSec(duration),
+    thumbnail:
+      bridgePickBestThumb(item.thumbnail) ||
+      (videoId ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : ''),
+  };
+}
+
+function bridgeParseMusicCardItem(card: any): BridgeParsedItem | null {
+  if (!card) return null;
+  const title = bridgeRunsText(card.title).trim();
+  const onTap = card.onTap || card.title?.runs?.[0]?.navigationEndpoint || {};
+  const videoId: string = onTap.watchEndpoint?.videoId || '';
+  const browseId: string =
+    onTap.browseEndpoint?.browseId || onTap.watchPlaylistEndpoint?.playlistId || '';
+  const id = videoId || browseId;
+  if (!id || !title) return null;
+
+  let artist = '';
+  let artistId = '';
+  let duration = '';
+  let year = '';
+  let subscribers = '';
+  let views = '';
+
+  for (const r of card.subtitle?.runs || []) {
+    const txt = String(r?.text || '').trim();
+    if (!txt || txt === '•' || txt === '・') continue;
+    const nb = r?.navigationEndpoint?.browseEndpoint;
+    if (nb?.browseId?.startsWith('UC')) {
+      artist = txt;
+      artistId = nb.browseId;
+      continue;
+    }
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) { duration = txt; continue; }
+    const ym = txt.match(/^(\d{4})年?$/);
+    if (ym) { year = ym[1]; continue; }
+    if (/月間視聴者|チャンネル登録|subscribers|listeners/i.test(txt)) { subscribers = txt; continue; }
+    if (/回視聴|再生|views|plays/i.test(txt)) { views = txt; continue; }
+    if (!bridgeIsMetaBadge(txt) && !/^\d+$/.test(txt) && !artist) artist = txt;
+  }
+
+  return {
+    id,
+    videoId,
+    browseId,
+    title,
+    artist: artist || (browseId.startsWith('UC') ? title : ''),
+    artistId: artistId || (browseId.startsWith('UC') ? browseId : undefined),
+    album: '',
+    year,
+    subscribers,
+    views,
+    itemCount: '',
+    duration,
+    durationSeconds: bridgeParseDurationSec(duration),
+    thumbnail:
+      bridgePickBestThumb(card.thumbnail) ||
+      (videoId ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : ''),
+  };
+}
+
+function bridgeMatchesType(item: BridgeParsedItem, filterType: string): boolean {
+  if (!item?.id) return false;
+  const bId = item.browseId || '';
+  if (filterType === 'artist') return bId.startsWith('UC');
+  if (filterType === 'album') return bId.startsWith('MPREb_') || bId.startsWith('OLAK5uy_');
+  if (filterType === 'playlist') {
+    return bId.startsWith('VL') || bId.startsWith('PL') || bId.startsWith('RD');
+  }
+  if (filterType === 'song' || filterType === 'video') return Boolean(item.videoId);
+  return true;
+}
+
+async function bridgeSearchSingleType(
+  query: string,
+  searchType: 'song' | 'video' | 'album' | 'artist' | 'playlist',
+  gl: string
+): Promise<BridgeParsedItem[]> {
+  const locale = bridgeRegionLocale(gl);
+  const out: BridgeParsedItem[] = [];
+  const seen = new Set<string>();
+
+  const postSearch = async (params?: string): Promise<any> => {
+    const body = {
+      context: {
+        client: {
+          clientName: 'WEB_REMIX',
+          clientVersion: '1.20261208.11.00',
+          hl: locale.hl,
+          gl: locale.gl,
+        },
+      },
+      query,
+      ...(params ? { params } : {}),
+    };
+    for (const base of YT_API_BASES) {
+      try {
+        const res = await bridgeFetch(`${base}/search?prettyPrint=false`, {
+          method: 'POST',
+          body,
+          timeoutMs: 8500,
+        });
+        if (res.json && !res.json.error) return res.json;
+      } catch {}
+    }
+    return null;
+  };
+
+  const collect = (data: any) => {
+    if (!data) return;
+    for (const card of bridgeFindRenderers(data, 'musicCardShelfRenderer')) {
+      const p = bridgeParseMusicCardItem(card);
+      if (p && p.id && !seen.has(p.id) && bridgeMatchesType(p, searchType)) {
+        seen.add(p.id);
+        out.push(p);
+      }
+    }
+    for (const it of bridgeFindRenderers(data, 'musicResponsiveListItemRenderer')) {
+      const p = bridgeParseMusicListItem(it);
+      if (p && p.id && !seen.has(p.id) && bridgeMatchesType(p, searchType)) {
+        seen.add(p.id);
+        out.push(p);
+      }
+    }
+  };
+
+  collect(await postSearch(BRIDGE_SEARCH_PARAMS[searchType]));
+  if (out.length === 0) {
+    collect(await postSearch());
+  }
+  return out;
+}
+
+function bridgeFormatSearchItem(
+  item: BridgeParsedItem,
+  type: 'song' | 'video' | 'album' | 'artist' | 'playlist'
+): any {
+  if (type === 'song') {
+    return {
+      type: 'song',
+      id: item.id,
+      title: item.title,
+      artist: item.artist,
+      artistId: item.artistId,
+      album: item.album,
+      albumId: item.albumId,
+      duration: item.duration,
+      durationSeconds: item.durationSeconds,
+      thumbnail: item.thumbnail,
+    };
+  }
+  if (type === 'artist') {
+    return {
+      type: 'artist',
+      id: item.id,
+      name: item.title || item.artist,
+      subscribers: item.subscribers || '',
+      thumbnail: item.thumbnail,
+    };
+  }
+  if (type === 'album') {
+    return {
+      type: 'album',
+      id: item.id,
+      title: item.title,
+      artist: item.artist,
+      year: item.year || '',
+      thumbnail: item.thumbnail,
+    };
+  }
+  if (type === 'playlist') {
+    return {
+      type: 'playlist',
+      id: item.id,
+      title: item.title,
+      author: item.artist || '',
+      itemCount: item.itemCount || '',
+      thumbnail: item.thumbnail,
+    };
+  }
+  return {
+    type: 'video',
+    id: item.id,
+    title: item.title,
+    artist: item.artist,
+    views: item.views || '',
+    duration: item.duration || '',
+    thumbnail: item.thumbnail,
+  };
+}
+
+export async function clientSearchYtMusicViaBridge(
+  query: string,
+  type: 'all' | 'song' | 'video' | 'album' | 'artist' | 'playlist' | 'unofficial' = 'all',
+  gl = 'JP'
+): Promise<any | null> {
+  if (typeof window === 'undefined' || !query.trim()) return null;
+  try {
+    if (type === 'unofficial') {
+      const hasTag = /(歌ってみた|cover|カバー|live|ライブ|弾き語り|remix|acoustic|session|karaoke|arrange)/i.test(query);
+      const unofficialQ = hasTag ? query : `${query} 歌ってみた OR ライブ OR cover`;
+      const [v1, v2] = await Promise.all([
+        bridgeSearchSingleType(unofficialQ, 'video', gl),
+        bridgeSearchSingleType(`${query} live cover acoustic`, 'video', gl),
+      ]);
+      const seen = new Set<string>();
+      const results: any[] = [];
+      for (const item of [...v1, ...v2]) {
+        if (!item.id || seen.has(item.id)) continue;
+        seen.add(item.id);
+        const lowerT = item.title.toLowerCase();
+        const unofficialKind = /live|ライブ|武道館|arena|dome|tour|fes/.test(lowerT)
+          ? 'ライブ音源'
+          : /弾き語り|acoustic|piano/.test(lowerT)
+          ? '弾き語り・アコースティック'
+          : /remix|mashup|arrange|アレンジ/.test(lowerT)
+          ? 'リミックス・アレンジ'
+          : '歌ってみた・カバー';
+        results.push({
+          type: 'video',
+          id: item.id,
+          title: item.title,
+          artist: item.artist,
+          views: item.views || '',
+          duration: item.duration || '',
+          durationSeconds: item.durationSeconds || 0,
+          thumbnail: item.thumbnail,
+          isUnofficial: true,
+          unofficialKind,
+        });
+        if (results.length >= 25) break;
+      }
+      return results.length > 0 ? { results, type: 'unofficial', region: gl } : null;
+    }
+
+    if (type === 'all') {
+      const [songsRaw, artistsRaw, albumsRaw, playlistsRaw, videosRaw] = await Promise.all([
+        bridgeSearchSingleType(query, 'song', gl),
+        bridgeSearchSingleType(query, 'artist', gl),
+        bridgeSearchSingleType(query, 'album', gl),
+        bridgeSearchSingleType(query, 'playlist', gl),
+        bridgeSearchSingleType(query, 'video', gl),
+      ]);
+      const songs = songsRaw.slice(0, 10).map((it) => bridgeFormatSearchItem(it, 'song'));
+      const artists = artistsRaw.slice(0, 6).map((it) => bridgeFormatSearchItem(it, 'artist'));
+      const albums = albumsRaw.slice(0, 6).map((it) => bridgeFormatSearchItem(it, 'album'));
+      const playlists = playlistsRaw.slice(0, 6).map((it) => bridgeFormatSearchItem(it, 'playlist'));
+      const videos = videosRaw.slice(0, 6).map((it) => bridgeFormatSearchItem(it, 'video'));
+      const total = songs.length + artists.length + albums.length + playlists.length + videos.length;
+      return total > 0 ? { songs, artists, albums, playlists, videos, region: gl } : null;
+    }
+
+    const items = await bridgeSearchSingleType(query, type, gl);
+    const results = items.map((it) => bridgeFormatSearchItem(it, type));
+    return results.length > 0 ? { results, type, region: gl } : null;
+  } catch {
+    return null;
+  }
+}
+

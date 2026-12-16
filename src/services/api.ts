@@ -21,7 +21,14 @@ import { CollabPlaylistRoom, ConnectCommandPayload, ConnectDeviceInfo } from '..
 import { toBase64Image } from '../utils/imageBase64';
 import { saveOfflineMeta } from './offlineStorage';
 import { getApiCacheEntry, setApiCacheEntry } from './apiCacheDb';
-import { pickAudioStreamFormat, resolveDirectYtStreams } from '../utils/ytStreamBridge';
+import {
+  pickAudioStreamFormat,
+  resolveDirectYtStreams,
+  clientSearchYtMusicViaBridge,
+  isGasEnvironment,
+} from '../utils/ytStreamBridge';
+import { expandSearchQuery } from '../utils/searchConverter';
+import { normalizeArtistName } from '../utils/artistNames';
 
 // Admin session Bearer token kept strictly in JS memory (never persisted in localStorage/sessionStorage)
 let adminSessionToken: string | null = null;
@@ -259,30 +266,70 @@ export const api = {
     const refreshQs = forceRefresh ? '&refresh=1' : '';
     const region = gl || 'JP';
     const normQ = query.trim().toLowerCase();
-    const key = `search_v2:${region}:${type}:${raw ? '1' : '0'}:${normQ}`;
+    const key = `search_v3:${region}:${type}:${raw ? '1' : '0'}:${normQ}`;
+    const hasSearchItems = (d: any) =>
+      Boolean(
+        d &&
+          ((Array.isArray(d.results) && d.results.length > 0) ||
+            (Array.isArray(d.songs) && d.songs.length > 0) ||
+            (Array.isArray(d.artists) && d.artists.length > 0) ||
+            (Array.isArray(d.albums) && d.albums.length > 0) ||
+            (Array.isArray(d.playlists) && d.playlists.length > 0) ||
+            (Array.isArray(d.videos) && d.videos.length > 0))
+      );
+
     return withApiMemo(
       key,
       PERSIST_CACHE_TTL_MS,
       async () => {
-        const res = await fetch(
-          `/api/music/search?q=${encodeURIComponent(query)}&type=${type}&gl=${encodeURIComponent(region)}${rawQs}${refreshQs}`
-        );
-        if (!res.ok) throw new Error('Failed to execute search');
-        return res.json();
+        let serverData: any = null;
+        let serverErr: any = null;
+        try {
+          const res = await fetch(
+            `/api/music/search?q=${encodeURIComponent(query)}&type=${type}&gl=${encodeURIComponent(region)}${rawQs}${refreshQs}`
+          );
+          if (res.ok) {
+            serverData = await res.json();
+          } else {
+            serverErr = new Error('Failed to execute search');
+          }
+        } catch (err) {
+          serverErr = err;
+        }
+
+        if (serverData && hasSearchItems(serverData)) {
+          return serverData;
+        }
+
+        // Render residential-IP fallback: if server returned empty or failed while online,
+        // query youtubei.googleapis.com directly via the Origin:null browser bridge.
+        const isBrowserOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+        if (isBrowserOnline && !isGasEnvironment()) {
+          const { effectiveQuery, matchedAlias } = raw
+            ? { effectiveQuery: query.trim(), matchedAlias: undefined }
+            : expandSearchQuery(query.trim());
+          const bridgeData = await clientSearchYtMusicViaBridge(effectiveQuery, type, region).catch(
+            () => null
+          );
+          if (bridgeData && hasSearchItems(bridgeData)) {
+            return {
+              ...bridgeData,
+              originalQuery: query.trim(),
+              effectiveQuery,
+              matchedAlias,
+              region,
+              fromClientBridge: true,
+            };
+          }
+        }
+
+        if (serverData) return serverData;
+        throw serverErr || new Error('Failed to execute search');
       },
       {
         bypass: forceRefresh,
         persist: true,
-        shouldPersist: (d: any) =>
-          Boolean(
-            d &&
-              ((Array.isArray(d.results) && d.results.length > 0) ||
-                (Array.isArray(d.songs) && d.songs.length > 0) ||
-                (Array.isArray(d.artists) && d.artists.length > 0) ||
-                (Array.isArray(d.albums) && d.albums.length > 0) ||
-                (Array.isArray(d.playlists) && d.playlists.length > 0) ||
-                (Array.isArray(d.videos) && d.videos.length > 0))
-          ),
+        shouldPersist: hasSearchItems,
       }
     );
   },
@@ -340,18 +387,117 @@ export const api = {
     const refreshQs = forceRefresh ? '&refresh=1' : '';
     const region = gl || 'JP';
     return withApiMemo(
-      `spotify-search:${region}:${raw ? '1' : '0'}:${normQ}`,
+      `spotify-search-v2:${region}:${raw ? '1' : '0'}:${normQ}`,
       PERSIST_CACHE_TTL_MS,
       async () => {
+        let serverData: any = null;
         try {
           const res = await fetch(
             `/api/music/spotify/search?q=${encodeURIComponent(query)}&gl=${encodeURIComponent(region)}${rawQs}${refreshQs}`
           );
-          if (!res.ok) return { tracks: [], query };
-          return res.json();
-        } catch {
-          return { tracks: [], query };
+          if (res.ok) {
+            serverData = await res.json();
+          }
+        } catch {}
+
+        if (Array.isArray(serverData?.tracks) && serverData.tracks.length > 0) {
+          return serverData;
         }
+
+        // Browser-side CORS iTunes + InnerTube bridge fallback when Render cloud IP is blocked
+        const isBrowserOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+        if (isBrowserOnline && !isGasEnvironment()) {
+          const { effectiveQuery, matchedAlias } = raw
+            ? { effectiveQuery: query.trim(), matchedAlias: undefined }
+            : expandSearchQuery(query.trim());
+          const countryParam = region === 'GLOBAL' ? 'us' : region.toLowerCase();
+
+          let itunesItems: any[] = [];
+          try {
+            const catRes = await fetch(
+              `https://itunes.apple.com/search?term=${encodeURIComponent(effectiveQuery)}&country=${countryParam}&entity=song&limit=10`
+            );
+            if (catRes.ok) {
+              const catJson: any = await catRes.json();
+              if (Array.isArray(catJson?.results)) itunesItems = catJson.results;
+            }
+          } catch {}
+
+          const songBridgeRes = await clientSearchYtMusicViaBridge(
+            effectiveQuery,
+            'song',
+            region
+          ).catch(() => null);
+          const bridgeSongs: any[] = Array.isArray(songBridgeRes?.results)
+            ? songBridgeRes.results
+            : [];
+
+          if (itunesItems.length > 0) {
+            const mapped = await Promise.all(
+              itunesItems.slice(0, 8).map(async (item: any, idx: number) => {
+                const searchQ = `${item.trackName || ''} ${item.artistName || ''}`.trim();
+                const hitRes = await clientSearchYtMusicViaBridge(searchQ, 'song', region).catch(
+                  () => null
+                );
+                const topHit = Array.isArray(hitRes?.results) ? hitRes.results[0] : null;
+                const durSec =
+                  topHit?.durationSeconds || Math.round((item.trackTimeMillis || 0) / 1000);
+                const hiResArt = String(item.artworkUrl100 || '').replace(
+                  /100x100bb\.jpg$/,
+                  '600x600bb.jpg'
+                );
+                return {
+                  id: topHit?.id || `spotify_${item.trackId}`,
+                  title: item.trackName,
+                  artist: normalizeArtistName(item.artistName || ''),
+                  album: item.collectionName || 'Single',
+                  duration:
+                    topHit?.duration ||
+                    `${Math.floor(durSec / 60)}:${(durSec % 60).toString().padStart(2, '0')}`,
+                  durationSeconds: durSec,
+                  thumbnail: hiResArt || topHit?.thumbnail || '',
+                  source: 'Spotify / Official Catalog',
+                  releaseDate: item.releaseDate ? String(item.releaseDate).split('T')[0] : '',
+                  previewUrl: item.previewUrl || '',
+                  index: idx + 1,
+                } as Track;
+              })
+            );
+            const playable = mapped.filter((t) => t.id && !t.id.startsWith('spotify_'));
+            const finalTracks = playable.length > 0 ? playable : mapped;
+            if (finalTracks.length > 0) {
+              return {
+                tracks: finalTracks,
+                query: effectiveQuery,
+                originalQuery: query.trim(),
+                effectiveQuery,
+                matchedAlias,
+              };
+            }
+          }
+
+          if (bridgeSongs.length > 0) {
+            return {
+              tracks: bridgeSongs.slice(0, 10).map((s: any, idx: number) => ({
+                id: s.id,
+                title: s.title,
+                artist: normalizeArtistName(s.artist || ''),
+                album: s.album || 'Single',
+                duration: s.duration || '',
+                durationSeconds: s.durationSeconds || 0,
+                thumbnail: s.thumbnail || '',
+                source: 'Spotify / Official Catalog',
+                index: idx + 1,
+              })),
+              query: effectiveQuery,
+              originalQuery: query.trim(),
+              effectiveQuery,
+              matchedAlias,
+            };
+          }
+        }
+
+        return serverData || { tracks: [], query };
       },
       {
         bypass: forceRefresh,

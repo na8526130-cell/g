@@ -37,6 +37,14 @@ import { registerNikonikoRoutes } from './src/server/tools/nikonikoRoutes.js';
 import { registerChocoAbemaRoutes } from './src/server/tools/chocoAbemaRoutes.js';
 import { registerEmbeddedToolApps } from './src/server/tools/embeddedAppsRoutes.js';
 import { resolveArtistSocialLinks } from './src/server/artistSocial.js';
+import {
+  serverSearchYtMusicRest,
+  formatRestSearchItem,
+  serverGetSearchSuggestionsRest,
+} from './src/server/ytMusicRest.js';
+
+const BROWSER_UA_HEADER =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -162,6 +170,17 @@ function getSearchShelfContents(
     if (nonEmpty?.contents) return nonEmpty.contents;
   }
   return [];
+}
+
+function extractYtItemId(item: any): string {
+  return String(
+    item?.id ||
+      item?.video_id ||
+      item?.endpoint?.payload?.videoId ||
+      item?.endpoint?.payload?.browseId ||
+      item?.overlay?.content?.endpoint?.payload?.videoId ||
+      ''
+  ).trim();
 }
 
 function extractItemArtist(item: any, fallback = ''): string {
@@ -755,27 +774,33 @@ export async function createApp(options?: {
     }
 
     try {
-      const yt = await getInnertube();
-      const sections: any = await yt.music.getSearchSuggestions(suggestSeed);
-      const flat: string[] = [];
+      let flat: string[] = [];
       const seen = new Set<string>();
 
-      for (const sec of sections || []) {
-        for (const item of sec?.contents || []) {
-          const text = String(
-            item?.suggestion?.text ||
-              item?.title?.text ||
-              item?.title?.toString?.() ||
-              ''
-          ).trim();
-          if (!text || text.includes('\uFFFD')) continue;
-          const key = text.toLowerCase();
-          if (seen.has(key)) continue;
-          seen.add(key);
-          flat.push(text);
+      try {
+        const yt = await getInnertube();
+        const sections: any = await yt.music.getSearchSuggestions(suggestSeed);
+        for (const sec of sections || []) {
+          for (const item of sec?.contents || []) {
+            const text = String(
+              item?.suggestion?.text ||
+                item?.title?.text ||
+                item?.title?.toString?.() ||
+                ''
+            ).trim();
+            if (!text || text.includes('\uFFFD')) continue;
+            const key = text.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            flat.push(text);
+            if (flat.length >= 10) break;
+          }
           if (flat.length >= 10) break;
         }
-        if (flat.length >= 10) break;
+      } catch {}
+
+      if (flat.length === 0) {
+        flat = await serverGetSearchSuggestionsRest(suggestSeed, 'JP').catch(() => []);
       }
 
       if (flat.length > 0) {
@@ -811,7 +836,7 @@ export async function createApp(options?: {
     const query = effectiveQuery;
 
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    const cacheKey = `search_v5:${region}:${type}:${query.toLowerCase()}`;
+    const cacheKey = `search_v6:${region}:${type}:${query.toLowerCase()}`;
     const cachedSearch = !forceRefresh ? kvCache.get<any>(cacheKey) : null;
     if (cachedSearch) {
       return res.json({
@@ -826,48 +851,79 @@ export async function createApp(options?: {
 
     const startTime = Date.now();
     try {
-      const yt = await getInnertubeForRegion(region, getInnertube);
+      const yt = await getInnertubeForRegion(region, getInnertube).catch(() => null);
 
       if (type === 'unofficial') {
         const hasTag = /(歌ってみた|cover|カバー|live|ライブ|弾き語り|remix|acoustic|session|karaoke|arrange)/i.test(query);
         const unofficialQ = hasTag ? query : `${query} 歌ってみた OR ライブ OR cover`;
-        const [videoRes, coverRes] = await Promise.all([
-          yt.music.search(unofficialQ, { type: 'video' }).catch(() => null),
-          yt.music.search(`${query} live cover acoustic`, { type: 'video' }).catch(() => null),
-        ]);
-        const merged = [
-          ...getSearchShelfContents(videoRes, 'videos'),
-          ...getSearchShelfContents(coverRes, 'videos'),
-        ];
         const seen = new Set<string>();
         const formattedItems: any[] = [];
-        for (const item of merged) {
-          const vid = item?.id || item?.video_id;
-          if (!vid || seen.has(vid)) continue;
-          seen.add(vid);
-          const title = item?.title?.toString?.() || '';
+
+        const classifyUnofficial = (title: string) => {
           const lowerT = title.toLowerCase();
-          const unofficialKind = /live|ライブ|武道館|arena|dome|tour|fes/.test(lowerT)
+          return /live|ライブ|武道館|arena|dome|tour|fes/.test(lowerT)
             ? 'ライブ音源'
             : /弾き語り|acoustic|piano/.test(lowerT)
             ? '弾き語り・アコースティック'
             : /remix|mashup|arrange|アレンジ/.test(lowerT)
             ? 'リミックス・アレンジ'
             : '歌ってみた・カバー';
-          formattedItems.push({
-            type: 'video',
-            id: vid,
-            title,
-            artist: extractItemArtist(item),
-            views: item?.views?.text || '',
-            duration: item?.duration?.text || '',
-            durationSeconds: parseDurationToSeconds(item?.duration?.text || ''),
-            thumbnail: getBestThumbnail(item?.thumbnails || []),
-            isUnofficial: true,
-            unofficialKind,
-          });
-          if (formattedItems.length >= 25) break;
+        };
+
+        if (yt) {
+          const [videoRes, coverRes] = await Promise.all([
+            yt.music.search(unofficialQ, { type: 'video' }).catch(() => null),
+            yt.music.search(`${query} live cover acoustic`, { type: 'video' }).catch(() => null),
+          ]);
+          const merged = [
+            ...getSearchShelfContents(videoRes, 'videos'),
+            ...getSearchShelfContents(coverRes, 'videos'),
+          ];
+          for (const item of merged) {
+            const vid = extractYtItemId(item);
+            if (!vid || seen.has(vid)) continue;
+            seen.add(vid);
+            const title = item?.title?.toString?.() || '';
+            formattedItems.push({
+              type: 'video',
+              id: vid,
+              title,
+              artist: extractItemArtist(item),
+              views: item?.views?.text || '',
+              duration: item?.duration?.text || '',
+              durationSeconds: parseDurationToSeconds(item?.duration?.text || ''),
+              thumbnail: getBestThumbnail(item?.thumbnails || []),
+              isUnofficial: true,
+              unofficialKind: classifyUnofficial(title),
+            });
+            if (formattedItems.length >= 25) break;
+          }
         }
+
+        if (formattedItems.length === 0) {
+          const [restV1, restV2] = await Promise.all([
+            serverSearchYtMusicRest(unofficialQ, 'video', region).catch(() => []),
+            serverSearchYtMusicRest(`${query} live cover acoustic`, 'video', region).catch(() => []),
+          ]);
+          for (const item of [...restV1, ...restV2]) {
+            if (!item.id || seen.has(item.id)) continue;
+            seen.add(item.id);
+            formattedItems.push({
+              type: 'video',
+              id: item.id,
+              title: item.title,
+              artist: item.artist,
+              views: item.views || '',
+              duration: item.duration || '',
+              durationSeconds: item.durationSeconds || 0,
+              thumbnail: item.thumbnail,
+              isUnofficial: true,
+              unofficialKind: classifyUnofficial(item.title),
+            });
+            if (formattedItems.length >= 25) break;
+          }
+        }
+
         const payload = {
           results: formattedItems,
           type: 'unofficial',
@@ -881,20 +937,22 @@ export async function createApp(options?: {
       }
 
       if (type === 'all') {
-        const [songRes, artistRes, albumRes, playlistRes, videoRes] = await Promise.all([
-          yt.music.search(query, { type: 'song' }).catch(() => null),
-          yt.music.search(query, { type: 'artist' }).catch(() => null),
-          yt.music.search(query, { type: 'album' }).catch(() => null),
-          yt.music.search(query, { type: 'playlist' }).catch(() => null),
-          yt.music.search(query, { type: 'video' }).catch(() => null),
-        ]);
+        const [songRes, artistRes, albumRes, playlistRes, videoRes] = yt
+          ? await Promise.all([
+              yt.music.search(query, { type: 'song' }).catch(() => null),
+              yt.music.search(query, { type: 'artist' }).catch(() => null),
+              yt.music.search(query, { type: 'album' }).catch(() => null),
+              yt.music.search(query, { type: 'playlist' }).catch(() => null),
+              yt.music.search(query, { type: 'video' }).catch(() => null),
+            ])
+          : [null, null, null, null, null];
 
-        const songs = getSearchShelfContents(songRes, 'songs')
-          .filter((item: any) => Boolean(item?.id))
+        let songs = getSearchShelfContents(songRes, 'songs')
+          .filter((item: any) => Boolean(extractYtItemId(item)))
           .slice(0, 10)
           .map((item: any) => ({
             type: 'song',
-            id: item.id,
+            id: extractYtItemId(item),
             title: item.title?.toString?.() || '',
             artist: extractItemArtist(item),
             artistId: item.artists?.[0]?.id,
@@ -905,53 +963,78 @@ export async function createApp(options?: {
             thumbnail: getBestThumbnail(item.thumbnails || []),
           }));
 
-        const artists = getSearchShelfContents(artistRes, 'artists')
-          .filter((item: any) => Boolean(item?.id))
+        let artists = getSearchShelfContents(artistRes, 'artists')
+          .filter((item: any) => Boolean(extractYtItemId(item)))
           .slice(0, 6)
           .map((item: any) => ({
             type: 'artist',
-            id: item.id,
+            id: extractYtItemId(item),
             name: normalizeArtistName(item.name?.toString?.() || item.title?.toString?.() || ''),
             subscribers: item.subscribers || '',
             thumbnail: getBestThumbnail(item.thumbnails || []),
           }));
 
-        const albums = getSearchShelfContents(albumRes, 'albums')
-          .filter((item: any) => Boolean(item?.id))
+        let albums = getSearchShelfContents(albumRes, 'albums')
+          .filter((item: any) => Boolean(extractYtItemId(item)))
           .slice(0, 6)
           .map((item: any) => ({
             type: 'album',
-            id: item.id,
+            id: extractYtItemId(item),
             title: item.title?.toString?.() || '',
             artist: extractItemArtist(item),
             year: item.year || '',
             thumbnail: getBestThumbnail(item.thumbnails || []),
           }));
 
-        const playlists = getSearchShelfContents(playlistRes, 'playlists')
-          .filter((item: any) => Boolean(item?.id))
+        let playlists = getSearchShelfContents(playlistRes, 'playlists')
+          .filter((item: any) => Boolean(extractYtItemId(item)))
           .slice(0, 6)
           .map((item: any) => ({
             type: 'playlist',
-            id: item.id,
+            id: extractYtItemId(item),
             title: item.title?.toString?.() || '',
             author: normalizeArtistName(item.author?.name || item.author?.toString?.() || ''),
             itemCount: item.item_count || '',
             thumbnail: getBestThumbnail(item.thumbnails || []),
           }));
 
-        const videos = getSearchShelfContents(videoRes, 'videos')
-          .filter((item: any) => Boolean(item?.id))
+        let videos = getSearchShelfContents(videoRes, 'videos')
+          .filter((item: any) => Boolean(extractYtItemId(item)))
           .slice(0, 6)
           .map((item: any) => ({
             type: 'video',
-            id: item.id,
+            id: extractYtItemId(item),
             title: item.title?.toString?.() || '',
             artist: extractItemArtist(item),
             views: item.views?.text || '',
             duration: item.duration?.text || '',
             thumbnail: getBestThumbnail(item.thumbnails || []),
           }));
+
+        // Render / cloud-IP resilience: fill any empty shelf using direct googleapis.com InnerTube REST
+        const [restSongs, restArtists, restAlbums, restPlaylists, restVideos] = await Promise.all([
+          songs.length === 0 ? serverSearchYtMusicRest(query, 'song', region).catch(() => []) : Promise.resolve(null),
+          artists.length === 0 ? serverSearchYtMusicRest(query, 'artist', region).catch(() => []) : Promise.resolve(null),
+          albums.length === 0 ? serverSearchYtMusicRest(query, 'album', region).catch(() => []) : Promise.resolve(null),
+          playlists.length === 0 ? serverSearchYtMusicRest(query, 'playlist', region).catch(() => []) : Promise.resolve(null),
+          videos.length === 0 ? serverSearchYtMusicRest(query, 'video', region).catch(() => []) : Promise.resolve(null),
+        ]);
+
+        if (restSongs && restSongs.length > 0) {
+          songs = restSongs.slice(0, 10).map((it) => formatRestSearchItem(it, 'song'));
+        }
+        if (restArtists && restArtists.length > 0) {
+          artists = restArtists.slice(0, 6).map((it) => formatRestSearchItem(it, 'artist'));
+        }
+        if (restAlbums && restAlbums.length > 0) {
+          albums = restAlbums.slice(0, 6).map((it) => formatRestSearchItem(it, 'album'));
+        }
+        if (restPlaylists && restPlaylists.length > 0) {
+          playlists = restPlaylists.slice(0, 6).map((it) => formatRestSearchItem(it, 'playlist'));
+        }
+        if (restVideos && restVideos.length > 0) {
+          videos = restVideos.slice(0, 6).map((it) => formatRestSearchItem(it, 'video'));
+        }
 
         const totalAll = songs.length + artists.length + albums.length + playlists.length + videos.length;
         recordLog({
@@ -985,10 +1068,10 @@ export async function createApp(options?: {
       const formatFiltered = (resObj: any): any[] => {
         if (searchType === 'song') {
           return getSearchShelfContents(resObj, 'songs')
-            .filter((item: any) => Boolean(item?.id))
+            .filter((item: any) => Boolean(extractYtItemId(item)))
             .map((item: any) => ({
               type: 'song',
-              id: item.id,
+              id: extractYtItemId(item),
               title: item.title?.toString?.() || '',
               artist: extractItemArtist(item),
               artistId: item.artists?.[0]?.id,
@@ -1001,10 +1084,10 @@ export async function createApp(options?: {
         }
         if (searchType === 'artist') {
           return getSearchShelfContents(resObj, 'artists')
-            .filter((item: any) => Boolean(item?.id))
+            .filter((item: any) => Boolean(extractYtItemId(item)))
             .map((item: any) => ({
               type: 'artist',
-              id: item.id,
+              id: extractYtItemId(item),
               name: normalizeArtistName(item.name?.toString?.() || item.title?.toString?.() || ''),
               subscribers: item.subscribers || '',
               thumbnail: getBestThumbnail(item.thumbnails || []),
@@ -1012,10 +1095,10 @@ export async function createApp(options?: {
         }
         if (searchType === 'album') {
           return getSearchShelfContents(resObj, 'albums')
-            .filter((item: any) => Boolean(item?.id))
+            .filter((item: any) => Boolean(extractYtItemId(item)))
             .map((item: any) => ({
               type: 'album',
-              id: item.id,
+              id: extractYtItemId(item),
               title: item.title?.toString?.() || '',
               artist: extractItemArtist(item),
               year: item.year || '',
@@ -1024,10 +1107,10 @@ export async function createApp(options?: {
         }
         if (searchType === 'playlist') {
           return getSearchShelfContents(resObj, 'playlists')
-            .filter((item: any) => Boolean(item?.id))
+            .filter((item: any) => Boolean(extractYtItemId(item)))
             .map((item: any) => ({
               type: 'playlist',
-              id: item.id,
+              id: extractYtItemId(item),
               title: item.title?.toString?.() || '',
               author: normalizeArtistName(item.author?.name || item.author?.toString?.() || ''),
               itemCount: item.item_count || '',
@@ -1035,10 +1118,10 @@ export async function createApp(options?: {
             }));
         }
         return getSearchShelfContents(resObj, 'videos')
-          .filter((item: any) => Boolean(item?.id))
+          .filter((item: any) => Boolean(extractYtItemId(item)))
           .map((item: any) => ({
             type: 'video',
-            id: item.id,
+            id: extractYtItemId(item),
             title: item.title?.toString?.() || '',
             artist: extractItemArtist(item),
             views: item.views?.text || '',
@@ -1047,14 +1130,23 @@ export async function createApp(options?: {
           }));
       };
 
-      const searchResult = await yt.music.search(query, { type: searchType });
-      let formattedItems = formatFiltered(searchResult);
+      let formattedItems: any[] = [];
+      if (yt) {
+        const searchResult = await yt.music.search(query, { type: searchType }).catch(() => null);
+        if (searchResult) {
+          formattedItems = formatFiltered(searchResult);
+        }
+        if (formattedItems.length === 0) {
+          const fallbackResult = await yt.music.search(query).catch(() => null);
+          if (fallbackResult) {
+            formattedItems = formatFiltered(fallbackResult);
+          }
+        }
+      }
 
       if (formattedItems.length === 0) {
-        const fallbackResult = await yt.music.search(query).catch(() => null);
-        if (fallbackResult) {
-          formattedItems = formatFiltered(fallbackResult);
-        }
+        const restItems = await serverSearchYtMusicRest(query, searchType, region).catch(() => []);
+        formattedItems = restItems.map((it) => formatRestSearchItem(it, searchType));
       }
 
       recordLog({
@@ -1350,7 +1442,7 @@ export async function createApp(options?: {
       : expandSearchQuery(rawQuery);
     const query = effectiveQuery;
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    const cacheKey = `spotify_search_v4:${region}:${query.toLowerCase()}`;
+    const cacheKey = `spotify_search_v5:${region}:${query.toLowerCase()}`;
     const cached = !forceRefresh ? kvCache.get<any>(cacheKey) : null;
     if (cached) {
       return res.json({
@@ -1365,22 +1457,103 @@ export async function createApp(options?: {
 
     const startTime = Date.now();
     try {
-      // 1. Fetch clean official catalog via streaming index (ISRC, 600x600 artwork, clean titles)
-      const catRes = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&country=${countryParam}&entity=song&limit=12`
-      );
-      if (!catRes.ok) {
-        throw new Error('Catalog service temporarily unavailable');
+      // 1. Fetch clean official catalog via iTunes Search (with country fallback + realistic headers),
+      //    then Deezer, then direct YouTube Music InnerTube REST if Apple rate-limits Render's cloud IP.
+      let rawResults: any[] = [];
+      const countriesToTry = countryParam === 'us' ? ['us'] : [countryParam, 'us'];
+      for (const cc of countriesToTry) {
+        try {
+          const catRes = await fetch(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&country=${cc}&entity=song&limit=12`,
+            {
+              headers: {
+                'User-Agent': BROWSER_UA_HEADER,
+                Accept: 'application/json, text/plain, */*',
+                'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
+              },
+              signal: AbortSignal.timeout(5500),
+            }
+          );
+          if (catRes.ok) {
+            const catData: any = await catRes.json();
+            if (Array.isArray(catData?.results) && catData.results.length > 0) {
+              rawResults = catData.results;
+              break;
+            }
+          }
+        } catch {}
       }
-      const catData: any = await catRes.json();
-      const rawResults = catData.results || [];
 
       if (rawResults.length === 0) {
-        return res.json({ tracks: [], query, matchedAlias, region });
+        try {
+          const dzRes = await fetch(
+            `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=12`,
+            {
+              headers: {
+                'User-Agent': BROWSER_UA_HEADER,
+                Accept: 'application/json',
+              },
+              signal: AbortSignal.timeout(5000),
+            }
+          );
+          if (dzRes.ok) {
+            const dzData: any = await dzRes.json();
+            if (Array.isArray(dzData?.data) && dzData.data.length > 0) {
+              rawResults = dzData.data.map((d: any) => ({
+                trackId: d.id,
+                trackName: d.title || d.title_short || '',
+                artistName: d.artist?.name || '',
+                collectionName: d.album?.title || 'Single',
+                trackTimeMillis: (Number(d.duration || 0) || 0) * 1000,
+                artworkUrl100: d.album?.cover_xl || d.album?.cover_big || d.album?.cover_medium || '',
+                previewUrl: d.preview || '',
+              }));
+            }
+          }
+        } catch {}
+      }
+
+      if (rawResults.length === 0) {
+        const directSongs = await serverSearchYtMusicRest(query, 'song', region).catch(() => []);
+        if (directSongs.length > 0) {
+          const fallbackTracks = directSongs.slice(0, 10).map((s, idx) => ({
+            id: s.id,
+            title: s.title,
+            artist: s.artist,
+            album: s.album || 'Single',
+            duration: s.duration || '',
+            durationSeconds: s.durationSeconds || 0,
+            thumbnail: s.thumbnail,
+            source: 'Spotify / Official Catalog',
+            releaseDate: s.year || '',
+            isrc: '',
+            previewUrl: '',
+            index: idx + 1,
+          }));
+          const payload = {
+            tracks: fallbackTracks,
+            query,
+            originalQuery: rawQuery,
+            effectiveQuery,
+            matchedAlias,
+            region,
+            totalCount: fallbackTracks.length,
+          };
+          kvCache.set(cacheKey, payload, 6 * 3600);
+          return res.json(payload);
+        }
+        return res.json({
+          tracks: [],
+          query,
+          originalQuery: rawQuery,
+          effectiveQuery,
+          matchedAlias,
+          region,
+        });
       }
 
       // 2. Map top candidates to InnerTube IDs in parallel batches of 4
-      const yt = await getInnertubeForRegion(region, getInnertube);
+      const yt = await getInnertubeForRegion(region, getInnertube).catch(() => null);
       const BATCH_SIZE = 4;
       const candidates = rawResults.slice(0, 10);
       const resolvedTracks: any[] = [];
@@ -1396,18 +1569,28 @@ export async function createApp(options?: {
             let durationText = '';
             let durationSec = Math.round((item.trackTimeMillis || 0) / 1000);
 
-            try {
-              const sRes = await yt.music.search(searchQ, { type: 'song' });
-              const topHit = getSearchShelfContents(sRes, 'songs')[0];
-              if (topHit?.id) {
-                ytId = topHit.id;
-                durationText = topHit.duration?.text || '';
-                if (topHit.duration?.text) {
-                  durationSec = parseDurationToSeconds(topHit.duration.text);
+            if (yt) {
+              try {
+                const sRes = await yt.music.search(searchQ, { type: 'song' });
+                const topHit = getSearchShelfContents(sRes, 'songs')[0];
+                const topId = extractYtItemId(topHit);
+                if (topId) {
+                  ytId = topId;
+                  durationText = topHit.duration?.text || '';
+                  if (topHit.duration?.text) {
+                    durationSec = parseDurationToSeconds(topHit.duration.text);
+                  }
                 }
+              } catch {}
+            }
+
+            if (!ytId) {
+              const restHit = (await serverSearchYtMusicRest(searchQ, 'song', region).catch(() => []))[0];
+              if (restHit?.id) {
+                ytId = restHit.id;
+                if (!durationText && restHit.duration) durationText = restHit.duration;
+                if (restHit.durationSeconds) durationSec = restHit.durationSeconds;
               }
-            } catch (err: any) {
-              console.warn(`[Spotify Search Bridge] Error resolving ${searchQ}:`, err.message);
             }
 
             // High-res album art (replace 100x100 with 600x600)
@@ -1418,7 +1601,9 @@ export async function createApp(options?: {
               title: item.trackName,
               artist: normalizeArtistName(item.artistName),
               album: item.collectionName || 'Single',
-              duration: durationText || `${Math.floor(durationSec / 60)}:${(durationSec % 60).toString().padStart(2, '0')}`,
+              duration:
+                durationText ||
+                `${Math.floor(durationSec / 60)}:${(durationSec % 60).toString().padStart(2, '0')}`,
               durationSeconds: durationSec,
               thumbnail: hiResArt,
               source: 'Spotify / Official Catalog',
@@ -1440,11 +1625,15 @@ export async function createApp(options?: {
         tracks: finalTracks,
         query,
         originalQuery: rawQuery,
+        effectiveQuery,
         matchedAlias,
+        region,
         totalCount: finalTracks.length,
       };
 
-      kvCache.set(cacheKey, payload, 6 * 3600);
+      if (finalTracks.length > 0) {
+        kvCache.set(cacheKey, payload, 6 * 3600);
+      }
 
       recordLog({
         endpoint: 'spotify.search',
@@ -1545,7 +1734,7 @@ export async function createApp(options?: {
         return res.status(502).json({ error: 'Failed to fetch tracks from Spotify' });
       }
 
-      const yt = await getInnertube();
+      const yt = await getInnertube().catch(() => null);
       const BATCH_SIZE = 5;
       const rawTracks = spotifyData.rawTracks.slice(0, 30);
       const tracks: any[] = [];
@@ -1556,26 +1745,42 @@ export async function createApp(options?: {
           chunk.map(async (rawItem: any, idx: number) => {
             const cleanArtist = rawItem.artist.split(/[,&×/]|feat\.?/i)[0].trim();
             const searchQ = `${rawItem.title} ${cleanArtist}`.trim();
-            try {
-              const sRes = await yt.music.search(searchQ, { type: 'song' });
-              const topHit = getSearchShelfContents(sRes, 'songs')[0];
-              if (topHit?.id) {
-                return {
-                  index: i + idx + 1,
-                  id: topHit.id,
-                  title: topHit.title?.toString?.() || rawItem.title,
-                  artist: normalizeArtistName(topHit.artists?.[0]?.name || rawItem.artist),
-                  album: topHit.album?.name || item.title,
-                  duration: topHit.duration?.text || '',
-                  durationSeconds:
-                    parseDurationToSeconds(topHit.duration?.text || '') ||
-                    Math.round((rawItem.durationMs || 0) / 1000),
-                  thumbnail: getBestThumbnail(topHit.thumbnails || [item.thumbnail]),
-                  source: 'Spotify Curated',
-                };
-              }
-            } catch (err: any) {
-              console.warn(`[Spotify Curated] Error resolving "${searchQ}":`, err.message);
+            if (yt) {
+              try {
+                const sRes = await yt.music.search(searchQ, { type: 'song' });
+                const topHit = getSearchShelfContents(sRes, 'songs')[0];
+                const topId = extractYtItemId(topHit);
+                if (topId) {
+                  return {
+                    index: i + idx + 1,
+                    id: topId,
+                    title: topHit.title?.toString?.() || rawItem.title,
+                    artist: normalizeArtistName(topHit.artists?.[0]?.name || rawItem.artist),
+                    album: topHit.album?.name || item.title,
+                    duration: topHit.duration?.text || '',
+                    durationSeconds:
+                      parseDurationToSeconds(topHit.duration?.text || '') ||
+                      Math.round((rawItem.durationMs || 0) / 1000),
+                    thumbnail: getBestThumbnail(topHit.thumbnails || [item.thumbnail]),
+                    source: 'Spotify Curated',
+                  };
+                }
+              } catch {}
+            }
+            const restHit = (await serverSearchYtMusicRest(searchQ, 'song', 'JP').catch(() => []))[0];
+            if (restHit?.id) {
+              return {
+                index: i + idx + 1,
+                id: restHit.id,
+                title: restHit.title || rawItem.title,
+                artist: normalizeArtistName(restHit.artist || rawItem.artist),
+                album: restHit.album || item.title,
+                duration: restHit.duration || '',
+                durationSeconds:
+                  restHit.durationSeconds || Math.round((rawItem.durationMs || 0) / 1000),
+                thumbnail: restHit.thumbnail || item.thumbnail,
+                source: 'Spotify Curated',
+              };
             }
             return null;
           })
@@ -1593,8 +1798,10 @@ export async function createApp(options?: {
         totalTracks: tracks.length,
       };
 
-      // Cache for 6 hours
-      kvCache.set(cacheKey, payload, 21600);
+      // Cache for 6 hours only when non-empty
+      if (tracks.length > 0) {
+        kvCache.set(cacheKey, payload, 21600);
+      }
       res.json(payload);
     } catch (err: any) {
       console.warn('[Spotify Curated] error:', err.message);
