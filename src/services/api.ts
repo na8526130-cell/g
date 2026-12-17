@@ -29,6 +29,7 @@ import {
 } from '../utils/ytStreamBridge';
 import { expandSearchQuery } from '../utils/searchConverter';
 import { normalizeArtistName } from '../utils/artistNames';
+import { resolveSpotifyTrackMatch } from '../utils/spotifyMatch';
 
 // Admin session Bearer token kept strictly in JS memory (never persisted in localStorage/sessionStorage)
 let adminSessionToken: string | null = null;
@@ -387,7 +388,7 @@ export const api = {
     const refreshQs = forceRefresh ? '&refresh=1' : '';
     const region = gl || 'JP';
     return withApiMemo(
-      `spotify-search-v2:${region}:${raw ? '1' : '0'}:${normQ}`,
+      `spotify-search-v3:${region}:${raw ? '1' : '0'}:${normQ}`,
       PERSIST_CACHE_TTL_MS,
       async () => {
         let serverData: any = null;
@@ -435,13 +436,20 @@ export const api = {
           if (itunesItems.length > 0) {
             const mapped = await Promise.all(
               itunesItems.slice(0, 8).map(async (item: any, idx: number) => {
-                const searchQ = `${item.trackName || ''} ${item.artistName || ''}`.trim();
-                const hitRes = await clientSearchYtMusicViaBridge(searchQ, 'song', region).catch(
-                  () => null
+                const itDurSec = Math.round((item.trackTimeMillis || 0) / 1000);
+                const matched = await resolveSpotifyTrackMatch(
+                  item.trackName || '',
+                  item.artistName || '',
+                  itDurSec,
+                  async (sq, type) => {
+                    const hitRes = await clientSearchYtMusicViaBridge(sq, type, region).catch(
+                      () => null
+                    );
+                    return Array.isArray(hitRes?.results) ? hitRes.results : [];
+                  }
                 );
-                const topHit = Array.isArray(hitRes?.results) ? hitRes.results[0] : null;
-                const durSec =
-                  topHit?.durationSeconds || Math.round((item.trackTimeMillis || 0) / 1000);
+                const topHit = matched?.item;
+                const durSec = topHit?.durationSeconds || itDurSec;
                 const hiResArt = String(item.artworkUrl100 || '').replace(
                   /100x100bb\.jpg$/,
                   '600x600bb.jpg'
@@ -464,7 +472,10 @@ export const api = {
               })
             );
             const playable = mapped.filter((t) => t.id && !t.id.startsWith('spotify_'));
-            const finalTracks = playable.length > 0 ? playable : mapped;
+            const finalTracks = (playable.length > 0 ? playable : mapped).map((t, idx) => ({
+              ...t,
+              index: idx + 1,
+            }));
             if (finalTracks.length > 0) {
               return {
                 tracks: finalTracks,

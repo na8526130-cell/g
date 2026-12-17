@@ -593,6 +593,294 @@ function cleanTrackTitle(rawTitle) {
     .trim();
 }
 
+var ARTIST_ALIAS_GROUPS_GAS = [
+  ['米津玄師', 'kenshi yonezu', 'kenshiyonezu', 'ハチ', 'hachi'],
+  ['official髭男dism', 'official hige dandism', 'officialhigedandism', 'higedan'],
+  ['宇多田ヒカル', 'hikaru utada', 'hikaruutada'],
+  ['あいみょん', 'aimyon'],
+  ['藤井風', 'fujii kaze', 'fujiikaze'],
+  ['yoasobi', 'よあそび', '夜遊び'],
+  ['ずっと真夜中でいいのに', 'zutomayo'],
+  ['ヨルシカ', 'yorushika'],
+  ['椎名林檎', 'sheena ringo', 'shiina ringo'],
+  ['星野源', 'gen hoshino'],
+  ['優里', 'yuuri', 'yuri'],
+  ['緑黄色社会', 'ryokuoushoku shakai'],
+  ['マカロニえんぴつ', 'macaroni empitsu', 'macaroni enpitsu'],
+  ['mrs green apple', 'mrs. green apple', 'ミセスグリーンアップル'],
+  ['back number', 'バックナンバー'],
+  ['radwimps', 'ラッドウィンプス'],
+  ['king gnu', 'キングヌー'],
+  ['vaundy', 'バウンディ'],
+  ['ado', 'アド'],
+  ['creepy nuts', 'クリーピーナッツ'],
+  ['=love', '＝love', 'イコラブ', 'イコールラブ', 'equal love'],
+  ['≠me', 'ノイミー', 'ノットイコールミー', 'not equal me'],
+  ['≒joy', 'ニアジョイ'],
+  ['きゅるりんってしてみて', 'kyururin te shitemite'],
+  ['キタニタツヤ', 'tatsuya kitani'],
+  ['なとり', 'natori'],
+  ['平井大', 'dai hirai'],
+  ['嵐', 'arashi'],
+  ['サザンオールスターズ', 'southern all stars'],
+  ['久石譲', 'joe hisaishi'],
+  ['澤野弘之', 'hiroyuki sawano', 'sawano hiroyuki'],
+  ['坂本龍一', 'ryuichi sakamoto']
+];
+
+function normalizeSpotifyMatchTextGas(raw) {
+  var s = String(raw || '');
+  var nfkc = typeof s.normalize === 'function' ? s.normalize('NFKC') : s;
+  return nfkc
+    .toLowerCase()
+    .replace(/[‐‑‒–—―−－]/g, '-')
+    .replace(/[’‘`´]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[（［【]/g, '(')
+    .replace(/[）］】]/g, ')')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function compactSpotifyMatchTextGas(raw) {
+  return normalizeSpotifyMatchTextGas(raw).replace(
+    /[\s!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~「」『』【】（）［］・、。〜～！？：；／＆×♪★☆♥♡]+/g,
+    ''
+  );
+}
+
+var ARTIST_ALIAS_LOOKUP_GAS = (function() {
+  var map = {};
+  ARTIST_ALIAS_GROUPS_GAS.forEach(function(group) {
+    var normGroup = group.map(function(g) { return normalizeSpotifyMatchTextGas(g); }).filter(Boolean);
+    normGroup.forEach(function(name) {
+      map[name] = normGroup;
+      map[compactSpotifyMatchTextGas(name)] = normGroup;
+    });
+  });
+  return map;
+})();
+
+function extractPrimaryArtistGas(rawArtist) {
+  var parts = String(rawArtist || '').split(/\s*(?:,|&|×|\/|、|;|\bfeat\.?|\bft\.?|\bwith\b)\s*/i);
+  var first = parts[0] ? parts[0].trim() : '';
+  return first || String(rawArtist || '').trim();
+}
+
+function extractArtistVariantsGas(rawArtist) {
+  var base = normalizeSpotifyMatchTextGas(rawArtist).replace(/\s*-\s*topic\s*$/i, '').trim();
+  if (!base) return [];
+  var parts = base
+    .split(/\s*(?:,|&|×|\/|、|;|\bfeat\.?|\bft\.?|\bwith\b)\s*/i)
+    .map(function(p) { return p.trim(); })
+    .filter(Boolean);
+  var seen = {};
+  var out = [];
+  function add(v) {
+    if (!v || seen[v]) return;
+    seen[v] = true;
+    out.push(v);
+  }
+  [base].concat(parts).forEach(function(p) {
+    add(p);
+    var aliases = ARTIST_ALIAS_LOOKUP_GAS[p] || ARTIST_ALIAS_LOOKUP_GAS[compactSpotifyMatchTextGas(p)];
+    if (aliases) aliases.forEach(add);
+  });
+  return out;
+}
+
+function extractCoreTrackTitleGas(rawTitle) {
+  var t = normalizeSpotifyMatchTextGas(rawTitle)
+    .replace(/\s*-\s*(?:single|ep|from\s+["'「『]?.*?["'」』]?|tv\s*size|anime\s*size|movie\s*ver\.?)\s*$/i, '')
+    .replace(/\s*\((?:feat\.?|ft\.?|with)\s+[^)]*\)/gi, ' ')
+    .replace(
+      /\s*\([^)]*(?:official|music video|mv|lyric|audio|ver\.|version|live|remaster|single|ep|from\s|主題歌|エンディング|オープニング|tv\s*size)[^)]*\)\s*/gi,
+      ' '
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!t) t = normalizeSpotifyMatchTextGas(rawTitle);
+  return t;
+}
+
+function extractTitleSegmentsGas(rawTitle) {
+  var norm = normalizeSpotifyMatchTextGas(rawTitle);
+  var seen = {};
+  var segs = [];
+  function addSeg(s) {
+    var k = String(s || '').trim();
+    if (!k || seen[k]) return;
+    seen[k] = true;
+    segs.push(k);
+  }
+  var cleanWhole = norm
+    .replace(/\((?:official|mv|music video|lyric video|audio|full|ver\.?|live)[^)]*\)/gi, ' ')
+    .replace(/\[(?:official|mv|music video|lyric video|audio|full|4k|hd)[^\]]*\]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  addSeg(cleanWhole);
+
+  var bRe = /[「『"']([^「『」』"']{2,100})[」』"']/g;
+  var bm;
+  while ((bm = bRe.exec(norm)) !== null) {
+    var inner = bm[1].trim();
+    if (inner) {
+      addSeg(inner);
+      inner.split(/\s*[\/|｜]\s*/).forEach(addSeg);
+    }
+  }
+
+  var splitSafe = cleanWhole.replace(/([a-z0-9\u3040-\u30ff\u4e00-\u9faf])-([a-z0-9\u3040-\u30ff\u4e00-\u9faf])/gi, '$1 - $2');
+  splitSafe.split(/\s+(?:-|\/|｜|\|)\s+/).forEach(function(dashPart) {
+    var trimmed = dashPart
+      .replace(/^\s*(?:official|mv|pv)\s+/i, '')
+      .replace(/\s*(?:cover\s+by\s+.*|covered\s+by\s+.*|lyrics?|official\s+music\s+video|music\s+video|mv)\s*$/i, '')
+      .trim();
+    addSeg(trimmed);
+  });
+
+  return segs;
+}
+
+function scoreSpotifyMatchCandidateGas(cand, targetTitle, targetArtist, targetDurSec, isSongResult) {
+  if (!cand || !cand.id || !cand.title) return -1000;
+  var tNorm = normalizeSpotifyMatchTextGas(targetTitle);
+  var tCore = extractCoreTrackTitleGas(targetTitle);
+  var tCompact = compactSpotifyMatchTextGas(tCore);
+  if (!tCore || !tCompact) return -1000;
+
+  var cNorm = normalizeSpotifyMatchTextGas(cand.title);
+  var cCore = extractCoreTrackTitleGas(cand.title);
+  var cCompact = compactSpotifyMatchTextGas(cCore);
+  var cFullCompact = compactSpotifyMatchTextGas(cNorm);
+  var cSegments = extractTitleSegmentsGas(cand.title);
+
+  var titleScore = 0;
+  if (cNorm === tNorm) {
+    titleScore = 112;
+  } else if (cNorm === tCore || cCore === tCore || cCompact === tCompact || cFullCompact === tCompact) {
+    titleScore = 100;
+  } else if (cSegments.some(function(seg) { return seg === tCore || compactSpotifyMatchTextGas(seg) === tCompact; })) {
+    titleScore = 92;
+  } else if (tCompact.length >= 2 && cCompact.indexOf(tCompact) !== -1) {
+    if (tCompact.length / Math.max(1, cCompact.length) >= 0.45) titleScore = 75;
+  } else if (cCompact.length >= 2 && tCompact.indexOf(cCompact) !== -1) {
+    if (cCompact.length / Math.max(1, tCompact.length) >= 0.45) titleScore = 70;
+  }
+
+  if (titleScore === 0) {
+    var tTokens = tCore.split(/\s+/).filter(function(w) { return w.length >= 2; });
+    var cTokenMap = {};
+    cCore.replace(/[()[\]「」『』/]/g, ' ').split(/\s+/).forEach(function(w) {
+      if (w) cTokenMap[w] = true;
+    });
+    if (tTokens.length > 0) {
+      var overlap = tTokens.filter(function(w) { return cTokenMap[w]; }).length;
+      if (overlap / tTokens.length >= 0.65) titleScore = 60;
+    }
+  }
+
+  if (titleScore === 0) return -999;
+
+  var artistScore = 0;
+  var artistMatchedCleanly = false;
+  var targetArtists = extractArtistVariantsGas(targetArtist);
+  var candArtists = extractArtistVariantsGas(cand.artist || '');
+  var candArtistNorm = normalizeSpotifyMatchTextGas(cand.artist || '').replace(/\s*-\s*topic\s*$/i, '').trim();
+  var candArtistCompact = compactSpotifyMatchTextGas(candArtistNorm);
+
+  if (targetArtists.length > 0) {
+    var exactArtistMatch = targetArtists.some(function(ta) {
+      var taC = compactSpotifyMatchTextGas(ta);
+      return candArtists.some(function(ca) { return ca === ta || (taC.length >= 2 && compactSpotifyMatchTextGas(ca) === taC); });
+    });
+    if (exactArtistMatch) {
+      artistScore = 85;
+      artistMatchedCleanly = true;
+    } else if (
+      candArtistCompact.length >= 2 &&
+      targetArtists.some(function(ta) {
+        var taC = compactSpotifyMatchTextGas(ta);
+        return taC.length >= 2 && (candArtistCompact.indexOf(taC) !== -1 || taC.indexOf(candArtistCompact) !== -1);
+      })
+    ) {
+      artistScore = 55;
+      artistMatchedCleanly = true;
+    } else if (
+      targetArtists.some(function(ta) {
+        var taC = compactSpotifyMatchTextGas(ta);
+        return (ta.length >= 2 && cNorm.indexOf(ta) !== -1) || (taC.length >= 2 && cFullCompact.indexOf(taC) !== -1);
+      })
+    ) {
+      artistScore = 30;
+    } else {
+      artistScore = -120;
+    }
+  }
+
+  var penalty = 0;
+  var tAll = tNorm + ' ' + normalizeSpotifyMatchTextGas(targetArtist);
+  var cAll = cNorm + ' ' + candArtistNorm;
+
+  var isKaraokeWanted = /(karaoke|カラオケ|off\s*vocal|オフボーカル|instrumental|インスト|オルゴール|music box)/i.test(tAll);
+  var isKaraokeCand = /(karaoke|カラオケ|off\s*vocal|オフボーカル|ガイド無し|ガイドなし|歌っちゃ王|オルゴール|music box|ミュージックボックス|bass boosted|重低音)/i.test(cAll);
+  if (isKaraokeCand && !isKaraokeWanted) penalty += 110;
+
+  var isCoverWanted = /(cover|カバー|歌ってみた|live|ライブ|piano|ピアノ|acoustic|アコースティック|remix|リミックス)/i.test(tAll);
+  var isCoverCand = /(歌ってみた|踊ってみた|dance\s*cover|covered\s+by|cover\s+by|\bcover\b|カバー|弾いてみた|叩いてみた|piano\s*cover|drum\s*cover|guitar\s*cover|bass\s*tab|振り付け|choreography|nightcore|slowed|reverb|8d\s*audio|reaction|mashup|マイクラ|アレンジ|\bmad\b|\bamv\b|切り抜き)/i.test(cNorm);
+  if (isCoverCand && !isCoverWanted) {
+    penalty += artistMatchedCleanly ? 35 : 85;
+  }
+
+  var isFirstTakeWanted = /first take/i.test(tNorm);
+  var isFirstTakeCand = /first take/i.test(cNorm);
+  if (isFirstTakeWanted !== isFirstTakeCand) penalty += 25;
+
+  var isConcertWanted = /(opening version|concert|tour|live|anniversary)/i.test(tNorm);
+  var isConcertCand = /(opening version|concert|arena tour|anniversary)/i.test(cNorm);
+  if (!isConcertWanted && isConcertCand) penalty += 25;
+
+  var durScore = 0;
+  var cDur = Number(cand.durationSeconds || 0) || parseDurationToSeconds(cand.duration || '');
+  if (targetDurSec > 0 && cDur > 0) {
+    var diff = Math.abs(targetDurSec - cDur);
+    if (diff <= 4) durScore = 45;
+    else if (diff <= 10) durScore = 25;
+    else if (diff <= 20) durScore = 5;
+    else if (diff > 40) durScore = -35;
+  }
+
+  return titleScore + artistScore + durScore + (isSongResult ? 15 : 0) - penalty;
+}
+
+function resolveSpotifyTrackMatchGas(targetTitle, targetArtist, targetDurSec, gl) {
+  var coreTitle = extractCoreTrackTitleGas(targetTitle) || String(targetTitle || '').trim();
+  var primaryArtist = extractPrimaryArtistGas(targetArtist);
+  if (!coreTitle) return null;
+  var region = gl || 'JP';
+  var best = null;
+
+  function consider(items, isSong) {
+    (items || []).forEach(function(item) {
+      var s = scoreSpotifyMatchCandidateGas(item, targetTitle, targetArtist, targetDurSec, isSong);
+      if (!best || s > best.score) {
+        best = { item: item, score: s };
+      }
+    });
+  }
+
+  var baseQ = (coreTitle + ' ' + primaryArtist).trim();
+  consider(searchYouTubeMusicWithRegion(baseQ, 'song', region), true);
+  if (best && best.score >= 235) return best.item;
+
+  consider(searchYouTubeMusicWithRegion((baseQ + ' official').trim(), 'song', region), true);
+  if (best && best.score >= 235) return best.item;
+
+  consider(searchYouTubeMusicWithRegion(baseQ, 'video', region), false);
+  if (best && best.score >= 65) return best.item;
+  return null;
+}
+
 function sanitizeText(text) {
   var flagged = false;
   var result = String(text || '');
@@ -1653,26 +1941,126 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
 
     // Spotify Search & Curated
     if (path === '/api/music/spotify/search') {
-      var sq = expandSearchQuery(String(query.q || '').trim());
-      if (!sq.effectiveQuery) return jsonResponse({ tracks: [], query: '' });
-      var itRes = UrlFetchApp.fetch('https://itunes.apple.com/search?term=' + encodeURIComponent(sq.effectiveQuery) + '&country=jp&entity=song&limit=10', { muteHttpExceptions: true });
-      var itJson = JSON.parse(itRes.getContentText() || '{}');
-      var tracks = (itJson.results || []).slice(0, 8).map(function(item, idx) {
-        var hit = searchYouTubeMusic(item.trackName + ' ' + item.artistName, 'song')[0];
-        var durSec = Math.round((item.trackTimeMillis || 0) / 1000);
+      var spRawQ = String(query.q || '').trim();
+      var spGl = normalizeRegionCode(query.gl);
+      var spCountry = spGl === 'GLOBAL' ? 'us' : spGl.toLowerCase();
+      var spSkipConv = query.raw === '1' || query.raw === 'true';
+      var spForce = query.refresh === '1' || query.refresh === 'true';
+      if (!spRawQ) return jsonResponse({ tracks: [], query: '', region: spGl });
+      var sq = spSkipConv ? { effectiveQuery: spRawQ, matchedAlias: undefined } : expandSearchQuery(spRawQ);
+      if (!sq.effectiveQuery) return jsonResponse({ tracks: [], query: '', region: spGl });
+
+      var spCacheKey = 'sp_search_v2_' + spGl + '_' + (spSkipConv ? '1' : '0') + '_' + sq.effectiveQuery.toLowerCase();
+      var spCached = !spForce ? kvGet(spCacheKey) : null;
+      if (spCached) {
+        return jsonResponse(Object.assign({}, spCached, { fromCache: true, originalQuery: spRawQ, effectiveQuery: sq.effectiveQuery, matchedAlias: sq.matchedAlias, region: spGl }));
+      }
+
+      var rawCatalog = [];
+      var spCountries = spCountry === 'us' ? ['us'] : [spCountry, 'us'];
+      for (var ci = 0; ci < spCountries.length; ci++) {
+        try {
+          var itRes = UrlFetchApp.fetch(
+            'https://itunes.apple.com/search?term=' + encodeURIComponent(sq.effectiveQuery) + '&country=' + spCountries[ci] + '&entity=song&limit=12',
+            { muteHttpExceptions: true }
+          );
+          if (itRes.getResponseCode() === 200) {
+            var itJson = JSON.parse(itRes.getContentText() || '{}');
+            if (itJson.results && itJson.results.length > 0) {
+              rawCatalog = itJson.results;
+              break;
+            }
+          }
+        } catch (eIt) {}
+      }
+
+      if (rawCatalog.length === 0) {
+        try {
+          var dzRes = UrlFetchApp.fetch(
+            'https://api.deezer.com/search?q=' + encodeURIComponent(sq.effectiveQuery) + '&limit=12',
+            { muteHttpExceptions: true }
+          );
+          if (dzRes.getResponseCode() === 200) {
+            var dzJson = JSON.parse(dzRes.getContentText() || '{}');
+            if (dzJson.data && dzJson.data.length > 0) {
+              rawCatalog = dzJson.data.map(function(d) {
+                return {
+                  trackId: d.id,
+                  trackName: d.title || d.title_short || '',
+                  artistName: (d.artist && d.artist.name) || '',
+                  collectionName: (d.album && d.album.title) || 'Single',
+                  trackTimeMillis: (Number(d.duration || 0) || 0) * 1000,
+                  artworkUrl100: (d.album && (d.album.cover_xl || d.album.cover_big || d.album.cover_medium)) || '',
+                  previewUrl: d.preview || ''
+                };
+              });
+            }
+          }
+        } catch (eDz) {}
+      }
+
+      if (rawCatalog.length === 0) {
+        var directFallback = searchYouTubeMusicWithRegion(sq.effectiveQuery, 'song', spGl).slice(0, 10).map(function(s, idx) {
+          return {
+            id: s.id,
+            title: s.title,
+            artist: normalizeArtistName(s.artist || ''),
+            album: s.album || 'Single',
+            duration: s.duration || '',
+            durationSeconds: s.durationSeconds || 0,
+            thumbnail: s.thumbnail || '',
+            source: 'Spotify / Official Catalog',
+            index: idx + 1
+          };
+        });
+        var directPayload = {
+          tracks: directFallback,
+          query: sq.effectiveQuery,
+          originalQuery: spRawQ,
+          effectiveQuery: sq.effectiveQuery,
+          matchedAlias: sq.matchedAlias,
+          region: spGl,
+          totalCount: directFallback.length
+        };
+        if (directFallback.length > 0) kvSet(spCacheKey, directPayload, 3600);
+        return jsonResponse(directPayload);
+      }
+
+      var resolvedAll = rawCatalog.slice(0, 10).map(function(item, idx) {
+        var itDurSec = Math.round((item.trackTimeMillis || 0) / 1000);
+        var hit = resolveSpotifyTrackMatchGas(item.trackName, item.artistName, itDurSec, spGl);
+        var finalDurSec = (hit && hit.durationSeconds) || itDurSec;
         return {
           id: (hit && hit.id) || ('spotify_' + item.trackId),
           title: item.trackName,
           artist: normalizeArtistName(item.artistName),
           album: item.collectionName || 'Single',
-          duration: (hit && hit.duration) || (Math.floor(durSec / 60) + ':' + String(durSec % 60).padStart(2, '0')),
-          durationSeconds: (hit && hit.durationSeconds) || durSec,
-          thumbnail: (item.artworkUrl100 || '').replace(/100x100bb\.jpg$/, '600x600bb.jpg'),
+          duration: (hit && hit.duration) || (Math.floor(finalDurSec / 60) + ':' + String(finalDurSec % 60).padStart(2, '0')),
+          durationSeconds: finalDurSec,
+          thumbnail: (item.artworkUrl100 || '').replace(/100x100bb\.jpg$/, '600x600bb.jpg') || (hit && hit.thumbnail) || '',
           source: 'Spotify / Official Catalog',
+          releaseDate: item.releaseDate ? String(item.releaseDate).split('T')[0] : '',
+          previewUrl: item.previewUrl || '',
           index: idx + 1
         };
       });
-      return jsonResponse({ tracks: tracks, query: sq.effectiveQuery, totalCount: tracks.length });
+
+      var playableTracks = resolvedAll.filter(function(t) { return t.id && String(t.id).indexOf('spotify_') !== 0; });
+      var finalSpTracks = (playableTracks.length > 0 ? playableTracks : resolvedAll).map(function(t, idx) {
+        return Object.assign({}, t, { index: idx + 1 });
+      });
+
+      var spSearchPayload = {
+        tracks: finalSpTracks,
+        query: sq.effectiveQuery,
+        originalQuery: spRawQ,
+        effectiveQuery: sq.effectiveQuery,
+        matchedAlias: sq.matchedAlias,
+        region: spGl,
+        totalCount: finalSpTracks.length
+      };
+      if (playableTracks.length > 0) kvSet(spCacheKey, spSearchPayload, 3600);
+      return jsonResponse(spSearchPayload);
     }
     if (path === '/api/music/spotify/curated') {
       return jsonResponse({ playlists: SPOTIFY_CURATED_PLAYLISTS });
@@ -1681,16 +2069,17 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
       var cid = path.replace('/api/music/spotify/curated/', '');
       var cItem = SPOTIFY_CURATED_PLAYLISTS.find(function(p) { return p.id === cid || p.spotifyId === cid; });
       if (!cItem) return jsonResponse({ error: 'Not found' }, 404);
-      var cCached = kvGet('sp_cur_' + cItem.spotifyId);
+      var cCached = kvGet('sp_cur_v2_' + cItem.spotifyId);
       if (cCached) return jsonResponse(cCached);
       var spData = parseSpotifyUrl('https://open.spotify.com/playlist/' + cItem.spotifyId);
       var spTracks = ((spData && spData.rawTracks) || []).slice(0, 20).map(function(rt, idx) {
-        var hit = searchYouTubeMusic(rt.title + ' ' + rt.artist.split(/[,&×/]|feat\.?/i)[0], 'song')[0];
+        var durSec = Math.round((rt.durationMs || 0) / 1000);
+        var hit = resolveSpotifyTrackMatchGas(rt.title, rt.artist, durSec, 'JP');
         if (!hit) return null;
         return Object.assign(hit, { index: idx + 1, album: hit.album || cItem.title, source: 'Spotify Curated' });
-      }).filter(Boolean);
+      }).filter(Boolean).map(function(t, idx) { return Object.assign(t, { index: idx + 1 }); });
       var spPayload = { id: cItem.id, spotifyId: cItem.spotifyId, title: cItem.title, tagline: cItem.tagline, thumbnail: cItem.thumbnail, tracks: spTracks, totalTracks: spTracks.length };
-      kvSet('sp_cur_' + cItem.spotifyId, spPayload, 21600);
+      if (spTracks.length > 0) kvSet('sp_cur_v2_' + cItem.spotifyId, spPayload, 21600);
       return jsonResponse(spPayload);
     }
 
@@ -1702,9 +2091,10 @@ function apiDispatch(method, rawUrl, bodyStr, reqHeadersJson) {
         var spParsed = parseSpotifyUrl(rawImportUrl);
         if (spParsed) {
           var impTracks = spParsed.rawTracks.slice(0, 25).map(function(rt, idx) {
-            var hit = searchYouTubeMusic(rt.title + ' ' + rt.artist, 'song')[0];
+            var durSec = Math.round((rt.durationMs || 0) / 1000);
+            var hit = resolveSpotifyTrackMatchGas(rt.title, rt.artist, durSec, 'JP');
             return hit ? Object.assign(hit, { index: idx + 1 }) : null;
-          }).filter(Boolean);
+          }).filter(Boolean).map(function(t, idx) { return Object.assign(t, { index: idx + 1 }); });
           return jsonResponse({ title: spParsed.title, author: normalizeArtistName(spParsed.author), thumbnail: spParsed.thumbnail, tracks: impTracks, source: 'Spotify' });
         }
       }
